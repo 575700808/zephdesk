@@ -3,7 +3,7 @@
   <p align="center">开源自托管远程桌面 —— 基于 RustDesk 1.5.5</p>
 </p>
 
-> **基于 [RustDesk](https://github.com/rustdesk/rustdesk) 1.5.5**（GPL-3.0）。
+> **基于 [RustDesk](https://github.com/rustdesk/rustdesk) 1.5.5**（AGPL-3.0）。
 > 本项目是 RustDesk 的下游分支（fork），做了品牌化命名与自建服务器相关定制。
 > 原项目版权归 RustDesk 作者（Purslane Tech Pte. Ltd.）所有。
 
@@ -63,5 +63,5 @@ python build.py --flutter --hwcodec
 
 ## 许可证
 
-本项目沿用上游 **GPL-3.0** 许可证（见 [LICENSE](LICENSE)）。
+本项目沿用上游 **AGPL-3.0** 许可证（见 [LICENSE](LICENSE)）。
 基于 RustDesk（Copyright © 2026 Purslane Tech Pte. Ltd.）。
