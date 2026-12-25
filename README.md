@@ -7,6 +7,10 @@
 > 本项目是 RustDesk 的下游分支（fork），做了品牌化命名与自建服务器相关定制。
 > 原项目版权归 RustDesk 作者（Purslane Tech Pte. Ltd.）所有。
 
+> **商标与非官方声明**：ZephDesk 是独立的下游分支，**与 RustDesk 官方（Purslane Tech Pte. Ltd.）
+> 没有任何隶属、合作或背书关系**。本项目中出现的 "RustDesk" 仅用于说明来源（描述性引用），
+> "RustDesk" 商标归其权利所有人所有。ZephDesk 是其自身的名称，不代表官方产品。
+
 ## 这是什么
 
 ZephDesk 是一个**自托管远程桌面**客户端：用你自己的 ID/中继/API 服务器，
