@@ -1,5 +1,5 @@
 <p align="center">
-  <h1 align="center">FreedomDesk</h1>
+  <h1 align="center">ZephDesk</h1>
   <p align="center">开源自托管远程桌面 —— 基于 RustDesk 1.5.5</p>
 </p>
 
@@ -9,21 +9,21 @@
 
 ## 这是什么
 
-FreedomDesk 是一个**自托管远程桌面**客户端：用你自己的 ID/中继/API 服务器，
+ZephDesk 是一个**自托管远程桌面**客户端：用你自己的 ID/中继/API 服务器，
 不依赖任何第三方云服务。数据完全在你自己手里。
 
 - 基于 RustDesk 1.5.5（Rust + Flutter）
 - 可对接自建服务器（hbbs / hbbr / API）
-- 名称/图标/配置已品牌化为 **FreedomDesk**
+- 名称/图标/配置已品牌化为 **ZephDesk**
 
 ## 主要定制（相对上游）
 
 | 项 | 上游 RustDesk | 本项目 |
 |---|---|---|
-| 应用名 `APP_NAME` | RustDesk | **FreedomDesk** |
-| 组织 ID `ORG` | com.carriez | **kg.us.freedom** |
-| Windows 产品名 | RustDesk | **FreedomDesk** |
-| Windows 公司名 | Purslane Tech Pte. Ltd. | **Freedom** |
+| 应用名 `APP_NAME` | RustDesk | **ZephDesk** |
+| 组织 ID `ORG` | com.carriez | **kg.us.zeph** |
+| Windows 产品名 | RustDesk | **ZephDesk** |
+| Windows 公司名 | Purslane Tech Pte. Ltd. | **Zeph** |
 
 ## 对接自建服务器
 

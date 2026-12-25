@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "Freedom" "\0"
-            VALUE "FileDescription", "FreedomDesk Remote Desktop" "\0"
+            VALUE "FileDescription", "ZephDesk Remote Desktop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "rustdesk" "\0"
             VALUE "LegalCopyright", "Copyright © 2026 Freedom" "\0"
             VALUE "OriginalFilename", "rustdesk.exe" "\0"
-            VALUE "ProductName", "FreedomDesk" "\0"
+            VALUE "ProductName", "ZephDesk" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

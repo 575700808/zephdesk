@@ -257,8 +257,8 @@ mod tests {
     #[test]
     fn install_app_names_enforce_ascii_command_safety() {
         for app_name in [
-            "FreedomDesk",
-            "FreedomDesk-2",
+            "ZephDesk",
+            "ZephDesk-2",
             "A",
             "A-0",
             "1RustDesk",
