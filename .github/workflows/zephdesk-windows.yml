@@ -76,10 +76,16 @@ jobs:
       - name: Setup vcpkg
         shell: bash
         run: |
-          git clone https://github.com/microsoft/vcpkg C:/vcpkg
-          C:/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          if [ -f C:/vcpkg/vcpkg.exe ]; then
+            echo "vcpkg already present (runner preinstalled)"
+          else
+            rm -rf C:/vcpkg
+            git clone https://github.com/microsoft/vcpkg C:/vcpkg
+            C:/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          fi
           echo "VCPKG_ROOT=C:/vcpkg" >> $GITHUB_ENV
           echo "VCPKG_DEFAULT_TRIPLET=${{ env.VCPKG_TRIPLET }}" >> $GITHUB_ENV
+          ls C:/vcpkg | head -5
 
       - name: Install vcpkg dependencies
         shell: bash
