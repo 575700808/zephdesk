@@ -252,8 +252,11 @@ jobs:
           ICON=$(ls AppDir/usr/share/icons/hicolor/256x256/apps/*.png 2>/dev/null | head -1)
           [ -n "$ICON" ] && cp -f "$ICON" AppDir/$(basename "$ICON")
           # 从 desktop 文件里解析 Exec 的可执行名（brand patch 后是 zephdesk）
-          EXEC_BIN=$(grep -m1 '^Exec=' AppDir/*.desktop | sed 's/^Exec=//; s/ %.*//' | head -1)
+          # 只取应用主 desktop（排除 *-link.desktop），避免 grep 输出带文件名前缀
+          MAIN_DESKTOP=$(ls AppDir/*.desktop | grep -v -- '-link.desktop' | head -1)
+          EXEC_BIN=$(grep -m1 '^Exec=' "$MAIN_DESKTOP" | sed 's/^Exec=//; s/ %.*//')
           echo "AppRun exec: $EXEC_BIN"
+          [ -n "$EXEC_BIN" ] || { echo "::error::cannot resolve Exec from desktop"; exit 1; }
           {
             echo '#!/bin/bash'
             echo 'HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"'
