@@ -1,0 +1,213 @@
+name: ZephDesk Linux Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand_name:
+        description: "Brand display name"
+        required: false
+        default: "ZephDesk"
+      version:
+        description: "Version (defaults to Cargo.toml)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Linux packages (deb / rpm / AppImage)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    env:
+      BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+      FLUTTER_VERSION: "3.24.5"
+      FLUTTER_OLD_VERSION: "3.22.3"
+      RUST_VERSION: "1.75"
+
+    steps:
+      # ---------- 磁盘空间：GitHub runner 只有 ~14G，先腾地方 ----------
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            rpm alien libarchive-tools patchelf file pkg-config \
+            libgtk-3-dev libxcb-randr0-dev libxcb-xtest0-dev libxcb-xinerama0-dev \
+            libxcb-shape0-dev libxcb-xkb-dev libxcb1-dev libxcb-icccm4-dev \
+            libxcb-image0-dev libxcb-keysyms1-dev libxcb-render-util0-dev \
+            libxkbcommon-x11-dev libxfixes3 libxfixes-dev libxrender-dev \
+            libasound2-dev libva-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libpulse-dev \
+            libayatana-appindicator3-dev libxdo-dev \
+            libudev-dev libssl-dev libxml2 libxml2-dev \
+            libdrm-dev libegl1-mesa-dev libgles2-mesa-dev \
+            meson ninja-build nasm
+          df -h
+
+      - name: Set swap space
+        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
+        with:
+          swap-size-gb: 12
+
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      # ---------- 品牌补丁（rustdesk -> ZephDesk） ----------
+      - name: Apply ZephDesk brand patch
+        run: |
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          # 确认改名生效
+          grep -m1 '^name' Cargo.toml
+          grep -m1 '^default-run' Cargo.toml
+          ls res/*.desktop res/*.service
+
+      # ---------- 工具链 ----------
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          cd /opt
+          sudo curl -sSL -o flutter.tar.xz \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz
+          sudo tar xf flutter.tar.xz
+          echo "FLUTTER_ROOT=/opt/flutter" >> $GITHUB_ENV
+          echo "/opt/flutter/bin" >> $GITHUB_PATH
+          sudo chown -R $(whoami) /opt/flutter
+
+      - name: Install Flutter ${{ env.FLUTTER_OLD_VERSION }} (bridge codegen only)
+        run: |
+          cd /opt
+          sudo curl -sSL -o flutter_old.tar.xz \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_OLD_VERSION}-stable.tar.xz
+          sudo mkdir -p /opt/flutter322
+          sudo tar xf flutter_old.tar.xz -C /opt/flutter322 --strip-components=1
+          sudo chown -R $(whoami) /opt/flutter322
+
+      - name: Install flutter_rust_bridge_codegen
+        run: |
+          cargo install --locked flutter_rust_bridge_codegen@1.80.1 || \
+          cargo install --locked flutter_rust_bridge_codegen
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      # ---------- vcpkg（build.py 需要 libvpx/libyuv/opus/aom） ----------
+      - name: Setup vcpkg
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg /opt/vcpkg
+          sudo /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          echo "VCPKG_ROOT=/opt/vcpkg" >> $GITHUB_ENV
+          echo "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $GITHUB_ENV
+
+      # ---------- bridge 生成（缺省用 flutter 3.22.3） ----------
+      - name: Generate flutter_rust_bridge bindings (if missing)
+        run: |
+          if [ ! -f src/bridge_generated.rs ] || [ ! -f flutter/lib/generated_bridge.dart ]; then
+            echo "generating bridge with flutter ${FLUTTER_OLD_VERSION}"
+            cp -f flutter/pubspec.yaml /tmp/pubspec.yaml.bak
+            cp -f flutter/pubspec.lock /tmp/pubspec.lock.bak || true
+            export PATH=/opt/flutter322/bin:$PATH
+            git config --global --add safe.directory /opt/flutter322
+            python3 - <<'PYEOF'
+          p = 'flutter/pubspec.yaml'
+          s = open(p).read()
+          open(p, 'w').write(s.replace('extended_text: 14.0.0', 'extended_text: 13.0.0'))
+          PYEOF
+            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff 2>/dev/null || true
+            (cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -2 || flutter pub get 2>&1 | tail -2)
+            flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
+              --dart-output ./flutter/lib/generated_bridge.dart \
+              --c-output ./flutter/macos/Runner/bridge_generated.h 2>&1 | tail -5
+            # 恢复 pubspec（3.24.5 原版）
+            cp -f /tmp/pubspec.yaml.bak flutter/pubspec.yaml
+            cp -f /tmp/pubspec.lock.bak flutter/pubspec.lock || true
+            rm -rf flutter/.dart_tool
+            export PATH=/opt/flutter/bin:$PATH
+          else
+            echo "bridge files already present; skip"
+          fi
+
+      # ---------- 依赖 ----------
+      - name: flutter pub get
+        run: |
+          export PATH=/opt/flutter/bin:$PATH
+          cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
+
+      # ---------- 构建：cargo + flutter ----------
+      - name: Build (cargo + flutter + deb)
+        run: |
+          export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$PATH
+          python3 build.py --flutter --unix-file-copy-paste 2>&1 | tail -60
+
+      - name: Package rpm (alien)
+        run: |
+          set -x
+          DEB=$(ls -1 *.deb 2>/dev/null | head -1)
+          [ -n "$DEB" ] || { echo "no deb produced"; exit 1; }
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          mkdir -p out && cp -f "$DEB" "out/${SLUG}-${VER}.deb"
+          cd /tmp && rm -rf rpmpack && mkdir rpmpack && cd rpmpack
+          cp -f "$GITHUB_WORKSPACE/$DEB" .
+          alien -r --scripts "*.deb" 2>&1 | tail -3
+          RPM=$(ls -1 *.rpm | head -1)
+          cp -f "$RPM" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.rpm"
+          echo "rpm: out/${SLUG}-${VER}.rpm"
+
+      - name: Package AppImage
+        run: |
+          set -e
+          DEB=$(ls -1 *.deb | head -1)
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          cd /tmp && rm -rf appbuild && mkdir appbuild && cd appbuild
+          bsdtar -xf "$GITHUB_WORKSPACE/$DEB"
+          tar xf data.tar.* 2>/dev/null || tar xf data.tar.xz 2>/dev/null
+          mkdir -p AppDir && mv usr AppDir/usr
+          cp -f AppDir/usr/share/applications/*.desktop AppDir/ 2>/dev/null || true
+          ICON=$(ls AppDir/usr/share/icons/hicolor/256x256/apps/*.png 2>/dev/null | head -1)
+          [ -n "$ICON" ] && cp -f "$ICON" AppDir/$(basename "$ICON")
+          # 从 desktop 文件里解析 Exec 的可执行名（brand patch 后是 zephdesk）
+          EXEC_BIN=$(grep -m1 '^Exec=' AppDir/*.desktop | sed 's/^Exec=//; s/ %.*//' | head -1)
+          echo "AppRun exec: $EXEC_BIN"
+          {
+            echo '#!/bin/bash'
+            echo 'HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"'
+            echo 'export LD_LIBRARY_PATH="$HERE/usr/share/SLUG/lib:$HERE/usr/lib:$LD_LIBRARY_PATH"'
+            echo 'exec "$HERE/usr/share/SLUG/EXEC" "$@"'
+          } | sed "s|SLUG|${SLUG}|g; s|EXEC|${EXEC_BIN}|g" > AppDir/AppRun
+          cat AppDir/AppRun
+          chmod +x AppDir/AppRun
+          curl -sSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          cd /tmp && /tmp/appimagetool --appimage-extract >/dev/null 2>&1 || true
+          ARCH=x86_64 /tmp/squashfs-root/AppRun /tmp/appbuild/AppDir \
+            "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-x86_64.AppImage" 2>&1 | tail -3
+
+      - name: List artifacts
+        run: ls -la out/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-linux-${{ github.run_number }}
+          path: out/*
+          retention-days: 14
