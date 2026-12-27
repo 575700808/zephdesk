@@ -172,6 +172,22 @@ jobs:
         run: |
           export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$PATH
           python3 build.py --flutter --unix-file-copy-paste 2>&1 | tail -60
+        continue-on-error: true
+
+      - name: Fix deb permissions and repack (fallback)
+        run: |
+          set -e
+          shopt -s nullglob
+          debs=(*.deb)
+          if [ "${#debs[@]}" -eq 0 ] && [ -d flutter/tmpdeb/DEBIAN ]; then
+            echo "[fallback] dpkg-deb failed earlier — fix DEBIAN perms and repack"
+            chmod 755 flutter/tmpdeb/DEBIAN/* || true
+            ( cd flutter && dpkg-deb -b tmpdeb ../"$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' ../Cargo.toml)-$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' ../Cargo.toml).deb" )
+            ls -la *.deb
+          else
+            echo "deb exists or no tmpdeb; skip fallback"
+          fi
+          ls -1 *.deb || { echo "::error::still no deb"; exit 1; }
 
       - name: Package rpm (alien)
         run: |
