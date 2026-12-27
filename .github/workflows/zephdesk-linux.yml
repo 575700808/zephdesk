@@ -39,7 +39,7 @@ jobs:
             libxcb-shape0-dev libxcb-xkb-dev libxcb1-dev libxcb-icccm4-dev \
             libxcb-image0-dev libxcb-keysyms1-dev libxcb-render-util0-dev \
             libxkbcommon-x11-dev libxfixes3 libxfixes-dev libxrender-dev \
-            libasound2-dev libva-dev libvpx-dev \
+            libasound2-dev libva-dev libvpx-dev libaom-dev libyuv-dev \
             libpulse-dev \
             libayatana-appindicator3-dev libxdo-dev \
             libudev-dev libssl-dev libxml2 libxml2-dev \
@@ -123,6 +123,13 @@ jobs:
           sudo /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
           echo "VCPKG_ROOT=/opt/vcpkg" >> $GITHUB_ENV
           echo "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $GITHUB_ENV
+
+      - name: Install vcpkg dependencies
+        run: |
+          # 在源码目录跑（读 vcpkg.json 的 manifest 模式），与上游 CI 的写法一致
+          VCPKG_DEFAULT_HOST_TRIPLET=x64-linux \
+          $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+          ls "$VCPKG_ROOT/installed/x64-linux/lib" | head -10
 
       # ---------- bridge 生成（缺省用 flutter 3.22.3） ----------
       - name: Generate flutter_rust_bridge bindings (if missing)
