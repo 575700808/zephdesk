@@ -213,6 +213,8 @@ jobs:
           export PATH=/opt/flutter/bin:$HOME/.cargo/bin:/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties || true
           sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle || true
+          # jcenter 已下线；allprojects.repositories 缺 mavenCentral()，补上（否则 javawriter/asm 解析失败）
+          python3 -c "p='flutter/android/build.gradle'; s=open(p).read(); open(p,'w').write(s.replace('        google()\n','        google()\n        mavenCentral()\n',1) if 'mavenCentral()' not in s else s)"
           cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${{ matrix.ndk_libdir }}/libc++_shared.so \
              ./flutter/android/app/src/main/jniLibs/${{ matrix.libdir }}/
           cd flutter
