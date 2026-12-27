@@ -119,7 +119,8 @@ jobs:
       # ---------- vcpkg（build.py 需要 libvpx/libyuv/opus/aom） ----------
       - name: Setup vcpkg
         run: |
-          git clone --depth 1 https://github.com/microsoft/vcpkg /opt/vcpkg
+          # 注意：不能 --depth 1（vcpkg 的 manifest 模式要 git show baseline commit）
+          git clone https://github.com/microsoft/vcpkg /opt/vcpkg
           sudo /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
           echo "VCPKG_ROOT=/opt/vcpkg" >> $GITHUB_ENV
           echo "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $GITHUB_ENV
