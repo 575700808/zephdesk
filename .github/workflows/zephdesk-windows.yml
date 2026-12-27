@@ -150,7 +150,7 @@ jobs:
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
           REL=flutter/build/windows/x64/runner/Release
           ls -la $REL | head -20
-          cd $REL && zip -r "$GITHUB_WORKSPACE/out/${SLUG}-windows-x64.zip" . && cd -
+          python3 -c "import os,zipfile,sys; rel,out=sys.argv[1],sys.argv[2]; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), rel)) for r,_,fs in os.walk(rel) for f in fs]; z.close()" "$REL" "out/${SLUG}-windows-x64.zip"
           ls -la out/
 
       - name: Build MSI
