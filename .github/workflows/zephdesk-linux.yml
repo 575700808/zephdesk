@@ -47,6 +47,14 @@ jobs:
             meson ninja-build nasm
           df -h
 
+          # gstreamer dev（gstreamer-sys 需要 pkg-config 能找到 gstreamer-1.0）
+          # 注：ubuntu 22.04 上 libgstreamer1.0-dev 依赖 libunwind-dev，先装它再重试
+          sudo apt-get install -y --no-install-recommends libunwind-dev || true
+          sudo apt-get install -y --no-install-recommends libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            || sudo apt-get install -y --fix-broken libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            || true
+          pkg-config --exists gstreamer-1.0 && echo "gstreamer ok" || echo "::warning::gstreamer dev missing"
+
       - name: Set swap space
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
         with:
