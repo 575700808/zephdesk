@@ -73,6 +73,10 @@ def main():
             ("apps/rustdesk.svg", "apps/%s.svg" % slug),
             ("systemd/rustdesk.service", "systemd/%s.service" % slug),
             ("Package: rustdesk", "Package: " + slug),
+            ("Maintainer: rustdesk <info@rustdesk.com>",
+             "Maintainer: %s" % display),
+            ("Homepage: https://rustdesk.com",
+             "Homepage: https://github.com/575700808/zephdesk"),
             ("Conflicts: rustdesk-unattended-wayland",
              "Conflicts: %s-unattended-wayland" % slug),
             ("Replaces: rustdesk-unattended-wayland",
@@ -83,6 +87,9 @@ def main():
              "os.rename('" + slug + ".deb', '../" + slug + "-%s.deb' % version)"),
             ("hbb_name = 'rustdesk'", "hbb_name = '" + slug + "'"),
             ("usr/share/zephdesk/rustdesk", "usr/share/zephdesk/" + slug),
+            # mv 那条只移动到目录，文件名仍是旧名 —— 补成真正的 zephdesk
+            ("mv tmpdeb/usr/bin/%s tmpdeb/usr/share/%s/')" % (slug, slug),
+             "mv tmpdeb/usr/bin/%s tmpdeb/usr/share/%s/%s')" % (slug, slug, slug)),
         ):
             s = s.replace(a, b)
         if s != load(p):
