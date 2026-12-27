@@ -165,7 +165,8 @@ jobs:
           nuget restore msi.sln 2>&1 | tail -3
           MSBUILD=$(vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild/**/Bin/MSBuild.exe | head -1)
           echo "msbuild: $MSBUILD"
-          "$MSBUILD" msi.sln /p:Configuration=Release /p:Platform=x64 /v:m 2>&1 | tail -20
+          # 用 -p:（连字符）避免 Git Bash 的 MSYS path conversion 把 /p: 改成 p:
+          MSYS_NO_PATHCONV=1 "$MSBUILD" msi.sln -p:Configuration=Release -p:Platform=x64 -v:m 2>&1 | tail -20
           MSI=$(ls Package/bin/*/Release/en-us/Package.msi | head -1)
           cp -f "$MSI" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.msi"
           ls -la "$GITHUB_WORKSPACE/out/"
