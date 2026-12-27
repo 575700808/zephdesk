@@ -118,6 +118,22 @@ def main():
                 save(fp, s2)
                 changed.append("res/DEBIAN/" + fn)
 
+    # 3.5) res/*.spec —— rpm 包名 / 安装路径 / 文件清单
+    for fn in ("rpm.spec", "rpm-flutter.spec", "rpm-suse.spec", "rpm-flutter-suse.spec"):
+        fp = os.path.join(src, "res", fn)
+        if not os.path.isfile(fp):
+            continue
+        s = load(fp)
+        s2 = s.replace("rustdesk", slug).replace("RustDesk", display)
+        # /usr/lib/rustdesk 是 dlopen 硬编码路径，必须保留
+        s2 = s2.replace("/usr/lib/%s" % slug, "/usr/lib/rustdesk")
+        # URL 换成真实仓库；Vendor 去掉假邮箱
+        s2 = s2.replace("https://zephdesk.com", "https://github.com/575700808/zephdesk")
+        s2 = s2.replace("Vendor:     %s <info@%s.com>" % (slug, slug), "Vendor:     %s" % display)
+        if s2 != s:
+            save(fp, s2)
+            changed.append("res/" + fn)
+
     # 4) desktop / service —— 内容替换 + 改名
     for old, new in (("rustdesk.desktop", "%s.desktop" % slug),
                      ("rustdesk-link.desktop", "%s-link.desktop" % slug),
