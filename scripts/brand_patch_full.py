@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""ZephDesk 品牌补丁（完整版）—— 把源码树里的 rustdesk 标识改成品牌名。
+
+Usage: brand_patch_full.py <src_dir> [display_name]
+
+改动范围（用户可见层）：
+  - Cargo.toml: package name / description
+  - build.py: 包内路径 / 资源名 / 包 control 元数据 / 可执行文件名
+  - res/DEBIAN/*: 安装脚本里的路径
+  - res/rustdesk.desktop / rustdesk-link.desktop / rustdesk.service → 改名+内容
+  - 源码里遗留的旧品牌常量 FreedomDesk → display_name
+
+不改：
+  - librustdesk.so（dart/C++ 硬编码引用）
+  - src/ 里 "RustDesk" 的字符串比较逻辑（lang.rs 的显示名替换机制依赖它）
+"""
+import os
+import re
+import sys
+
+
+def load(p):
+    with open(p, "r", encoding="utf-8", errors="surrogateescape") as f:
+        return f.read()
+
+
+def save(p, s):
+    with open(p, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(s)
+
+
+def main():
+    src = sys.argv[1].rstrip("/")
+    display = sys.argv[2] if len(sys.argv) > 2 else "ZephDesk"
+    slug = re.sub(r"[^a-z0-9]+", "", display.lower()) or "zephdesk"
+    if slug == "rustdesk":
+        print("[brand] already rustdesk; skip")
+        return 0
+
+    changed = []
+
+    # 1) Cargo.toml —— package name / description / ProductName
+    p = os.path.join(src, "Cargo.toml")
+    if os.path.isfile(p):
+        s = load(p)
+        s2 = re.sub(r'^(name\s*=\s*)"rustdesk"',
+                    lambda m: m.group(1) + '"%s"' % slug, s, count=1, flags=re.M)
+        s2 = s2.replace('description = "RustDesk Remote Desktop"',
+                        'description = "%s Remote Desktop"' % display)
+        s2 = s2.replace('ProductName = "RustDesk"', 'ProductName = "%s"' % display)
+        s2 = s2.replace('FileDescription = "RustDesk Remote Desktop"',
+                        'FileDescription = "%s Remote Desktop"' % display)
+        if s2 != s:
+            save(p, s2)
+            changed.append("Cargo.toml")
+
+    # 2) build.py —— 包内路径 / 资源名 / control 元数据 / 可执行文件名
+    p = os.path.join(src, "build.py")
+    if os.path.isfile(p):
+        s = load(p)
+        for a, b in (
+            ("usr/share/rustdesk", "usr/share/" + slug),
+            ("usr/bin/rustdesk", "usr/bin/" + slug),
+            ("usr/lib/rustdesk", "usr/lib/" + slug),
+            ("res/rustdesk.desktop", "res/%s.desktop" % slug),
+            ("res/rustdesk-link.desktop", "res/%s-link.desktop" % slug),
+            ("res/rustdesk.service", "res/%s.service" % slug),
+            ("tmpdeb/usr/share/applications/rustdesk.desktop",
+             "tmpdeb/usr/share/applications/%s.desktop" % slug),
+            ("tmpdeb/usr/share/applications/rustdesk-link.desktop",
+             "tmpdeb/usr/share/applications/%s-link.desktop" % slug),
+            ("apps/rustdesk.png", "apps/%s.png" % slug),
+            ("apps/rustdesk.svg", "apps/%s.svg" % slug),
+            ("systemd/rustdesk.service", "systemd/%s.service" % slug),
+            ("Package: rustdesk", "Package: " + slug),
+            ("Conflicts: rustdesk-unattended-wayland",
+             "Conflicts: %s-unattended-wayland" % slug),
+            ("Replaces: rustdesk-unattended-wayland",
+             "Replaces: %s-unattended-wayland" % slug),
+            ("dpkg-deb -b tmpdeb rustdesk.deb;",
+             "dpkg-deb -b tmpdeb %s.deb;" % slug),
+            ("os.rename('rustdesk.deb', '../rustdesk-%s.deb' % version)",
+             "os.rename('" + slug + ".deb', '../" + slug + "-%s.deb' % version)"),
+            ("hbb_name = 'rustdesk'", "hbb_name = '" + slug + "'"),
+            ("usr/share/zephdesk/rustdesk", "usr/share/zephdesk/" + slug),
+        ):
+            s = s.replace(a, b)
+        if s != load(p):
+            save(p, s)
+            changed.append("build.py")
+
+    # 3) res/DEBIAN/*
+    d = os.path.join(src, "res", "DEBIAN")
+    if os.path.isdir(d):
+        for fn in os.listdir(d):
+            fp = os.path.join(d, fn)
+            if not os.path.isfile(fp):
+                continue
+            s = load(fp)
+            s2 = s.replace("rustdesk", slug)
+            if s2 != s:
+                save(fp, s2)
+                changed.append("res/DEBIAN/" + fn)
+
+    # 4) desktop / service —— 内容替换 + 改名
+    for old, new in (("rustdesk.desktop", "%s.desktop" % slug),
+                     ("rustdesk-link.desktop", "%s-link.desktop" % slug),
+                     ("rustdesk.service", "%s.service" % slug)):
+        op = os.path.join(src, "res", old)
+        np_ = os.path.join(src, "res", new)
+        if os.path.isfile(op):
+            s = load(op)
+            s2 = s.replace("RustDesk", display).replace("rustdesk", slug)
+            save(np_, s2)
+            if os.path.abspath(op) != os.path.abspath(np_):
+                os.remove(op)
+            changed.append("res/" + new)
+
+    # 5) 源码里遗留的旧品牌常量 FreedomDesk
+    for base in (os.path.join(src, "src"),
+                 os.path.join(src, "libs", "hbb_common", "src")):
+        if not os.path.isdir(base):
+            continue
+        for root, _dirs, files in os.walk(base):
+            for fn in files:
+                if not fn.endswith(".rs"):
+                    continue
+                fp = os.path.join(root, fn)
+                s = load(fp)
+                if "FreedomDesk" in s:
+                    save(fp, s.replace("FreedomDesk", display))
+                    changed.append(os.path.relpath(fp, src))
+
+    print("[brand] %s -> %s (slug=%s); %d files changed" % ("rustdesk", display, slug, len(changed)))
+    for c in changed:
+        print("[brand]  -", c)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
