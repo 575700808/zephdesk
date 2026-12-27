@@ -86,6 +86,7 @@ def main():
             ("os.rename('rustdesk.deb', '../rustdesk-%s.deb' % version)",
              "os.rename('" + slug + ".deb', '../" + slug + "-%s.deb' % version)"),
             ("hbb_name = 'rustdesk'", "hbb_name = '" + slug + "'"),
+            ("/rustdesk.exe')", "/%s.exe')" % slug),
             ("usr/share/zephdesk/rustdesk", "usr/share/zephdesk/" + slug),
             # mv 那条只移动到目录，文件名仍是旧名 —— 补成真正的 zephdesk
             ("mv tmpdeb/usr/bin/%s tmpdeb/usr/share/%s/')" % (slug, slug),
