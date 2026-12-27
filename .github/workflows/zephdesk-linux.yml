@@ -199,7 +199,7 @@ jobs:
           mkdir -p out && cp -f "$DEB" "out/${SLUG}-${VER}.deb"
           cd /tmp && rm -rf rpmpack && mkdir rpmpack && cd rpmpack
           cp -f "$GITHUB_WORKSPACE/$DEB" .
-          alien -r --scripts "*.deb" 2>&1 | tail -3
+          alien -r --scripts ./*.deb 2>&1 | tail -3
           RPM=$(ls -1 *.rpm | head -1)
           cp -f "$RPM" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.rpm"
           echo "rpm: out/${SLUG}-${VER}.rpm"
