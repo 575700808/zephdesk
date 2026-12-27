@@ -209,8 +209,10 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
-          export PATH=/opt/flutter/bin:$HOME/.cargo/bin:/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$JAVA_HOME/bin:$PATH
+          java -version 2>&1 | head -2
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties || true
           sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle || true
           # jcenter 已下线；allprojects.repositories 缺 mavenCentral()，补上（否则 javawriter/asm 解析失败）
