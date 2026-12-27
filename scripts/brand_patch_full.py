@@ -50,6 +50,7 @@ def main():
         s2 = s2.replace('ProductName = "RustDesk"', 'ProductName = "%s"' % display)
         s2 = s2.replace('FileDescription = "RustDesk Remote Desktop"',
                         'FileDescription = "%s Remote Desktop"' % display)
+        s2 = s2.replace('default-run = "rustdesk"', 'default-run = "%s"' % slug)
         if s2 != s:
             save(p, s2)
             changed.append("Cargo.toml")
@@ -61,7 +62,6 @@ def main():
         for a, b in (
             ("usr/share/rustdesk", "usr/share/" + slug),
             ("usr/bin/rustdesk", "usr/bin/" + slug),
-            ("usr/lib/rustdesk", "usr/lib/" + slug),
             ("res/rustdesk.desktop", "res/%s.desktop" % slug),
             ("res/rustdesk-link.desktop", "res/%s-link.desktop" % slug),
             ("res/rustdesk.service", "res/%s.service" % slug),
@@ -115,6 +115,24 @@ def main():
             if os.path.abspath(op) != os.path.abspath(np_):
                 os.remove(op)
             changed.append("res/" + new)
+
+    # 4.5) Dart 侧引用了 flutter_rust_bridge 生成的类名（跟着 Cargo package name 变）
+    #     RustdeskImpl -> <Slug>Impl，Rustdesk -> <Slug>
+    cap = slug.capitalize()  # zephdesk -> Zephdesk
+    for root, _dirs, files in os.walk(os.path.join(src, "flutter", "lib")):
+        for fn in files:
+            if not fn.endswith(".dart"):
+                continue
+            fp = os.path.join(root, fn)
+            if fn == "generated_bridge.dart":
+                continue  # 这个文件是刚生成的，已经是新类名了
+            if os.path.basename(root) == "web":
+                continue  # web 端自有的 RustdeskImpl 实现，不跟 bridge 走
+            s_ = load(fp)
+            s2 = s_.replace("RustdeskImpl", cap + "Impl").replace("Rustdesk", cap)
+            if s2 != s_:
+                save(fp, s2)
+                changed.append(os.path.relpath(fp, src))
 
     # 5) 源码里遗留的旧品牌常量 FreedomDesk
     for base in (os.path.join(src, "src"),
