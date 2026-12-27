@@ -96,14 +96,15 @@ def main():
             save(p, s)
             changed.append("build.py")
 
-    # 2.5) flutter/linux/CMakeLists.txt —— flutter build 产出的可执行文件名
-    p = os.path.join(src, "flutter", "linux", "CMakeLists.txt")
-    if os.path.isfile(p):
-        s = load(p)
-        s2 = s.replace('set(BINARY_NAME "rustdesk")', 'set(BINARY_NAME "%s")' % slug)
-        if s2 != s:
-            save(p, s2)
-            changed.append("flutter/linux/CMakeLists.txt")
+    # 2.5) flutter/{linux,windows}/CMakeLists.txt —— flutter build 产出的可执行文件名
+    for plat in ("linux", "windows"):
+        p = os.path.join(src, "flutter", plat, "CMakeLists.txt")
+        if os.path.isfile(p):
+            s = load(p)
+            s2 = s.replace('set(BINARY_NAME "rustdesk")', 'set(BINARY_NAME "%s")' % slug)
+            if s2 != s:
+                save(p, s2)
+                changed.append("flutter/%s/CMakeLists.txt" % plat)
 
     # 3) res/DEBIAN/*
     d = os.path.join(src, "res", "DEBIAN")
