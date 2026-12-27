@@ -1,0 +1,176 @@
+name: ZephDesk Windows Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand_name:
+        description: "Brand display name"
+        required: false
+        default: "ZephDesk"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Windows x64 (install.exe / msi / zip)
+    runs-on: windows-2022
+    timeout-minutes: 240
+
+    env:
+      BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+      FLUTTER_VERSION: "3.24.5"
+      FLUTTER_OLD_VERSION: "3.22.3"
+      RUST_VERSION: "1.75"
+      LLVM_VERSION: "15.0.6"
+      VCPKG_TRIPLET: "x64-windows-static"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply ZephDesk brand patch
+        shell: bash
+        run: |
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          grep -m1 '^name' Cargo.toml
+          grep -m1 '^default-run' Cargo.toml
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: windows-cargo-${{ runner.os }}-
+
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Install flutter_rust_bridge_codegen
+        shell: bash
+        run: |
+          cargo install --locked flutter_rust_bridge_codegen@1.80.1 || \
+          cargo install --locked flutter_rust_bridge_codegen
+
+      - name: Setup vcpkg
+        shell: bash
+        run: |
+          git clone https://github.com/microsoft/vcpkg C:/vcpkg
+          C:/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          echo "VCPKG_ROOT=C:/vcpkg" >> $GITHUB_ENV
+          echo "VCPKG_DEFAULT_TRIPLET=${{ env.VCPKG_TRIPLET }}" >> $GITHUB_ENV
+
+      - name: Install vcpkg dependencies
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ env.VCPKG_TRIPLET }}
+        run: |
+          C:/vcpkg/vcpkg.exe install --triplet ${{ env.VCPKG_TRIPLET }} --x-install-root="C:/vcpkg/installed"
+
+      - name: flutter pub get
+        shell: bash
+        run: |
+          cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
+
+      - name: Generate flutter_rust_bridge bindings (if missing)
+        shell: bash
+        run: |
+          if [ ! -f src/bridge_generated.rs ] || [ ! -f flutter/lib/generated_bridge.dart ]; then
+            echo "generating bridge with flutter ${FLUTTER_OLD_VERSION}"
+            cp -f flutter/pubspec.yaml /tmp/pubspec.yaml.bak
+            cp -f flutter/pubspec.lock /tmp/pubspec.lock.bak || true
+            python3 - <<'PYEOF'
+          p = 'flutter/pubspec.yaml'
+          s = open(p).read()
+          open(p, 'w').write(s.replace('extended_text: 14.0.0', 'extended_text: 13.0.0'))
+          PYEOF
+            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff 2>/dev/null || true
+            (cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -2 || flutter pub get 2>&1 | tail -2)
+            flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
+              --dart-output ./flutter/lib/generated_bridge.dart \
+              --c-output ./flutter/macos/Runner/bridge_generated.h 2>&1 | tail -5
+            cp -f /tmp/pubspec.yaml.bak flutter/pubspec.yaml
+            cp -f /tmp/pubspec.lock.bak flutter/pubspec.lock || true
+            rm -rf flutter/.dart_tool
+          else
+            echo "bridge files already present; skip"
+          fi
+
+      - name: Build (cargo + flutter + install.exe)
+        shell: bash
+        run: |
+          python3 build.py --flutter --hwcodec --vram 2>&1 | tail -80
+        continue-on-error: true
+
+      - name: Rename outputs to zephdesk
+        shell: bash
+        run: |
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          echo "SLUG=$SLUG VER=$VER"
+          mkdir -p out
+          ls -la . | head -40
+          # install.exe
+          for f in "../../${SLUG}-${VER}-install.exe" "./${SLUG}-${VER}-install.exe" "./rustdesk-${VER}-install.exe"; do
+            if [ -f "$f" ]; then cp -f "$f" "out/${SLUG}-${VER}-install.exe"; fi
+          done
+          ls -la out/ || true
+
+      - name: Zip windows release folder
+        shell: bash
+        run: |
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          REL=flutter/build/windows/x64/runner/Release
+          ls -la $REL | head -20
+          cd $REL && zip -r "$GITHUB_WORKSPACE/out/${SLUG}-windows-x64.zip" . && cd -
+          ls -la out/
+
+      - name: Build MSI
+        shell: bash
+        continue-on-error: true
+        run: |
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          REL=$(pwd)/flutter/build/windows/x64/runner/Release
+          cd res/msi
+          python preprocess.py -d "$REL" -v "$VER" --app-name "$SLUG" --manufacturer Zeph 2>&1 | tail -5
+          nuget restore msi.sln 2>&1 | tail -3
+          MSBUILD=$(vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild/**/Bin/MSBuild.exe | head -1)
+          echo "msbuild: $MSBUILD"
+          "$MSBUILD" msi.sln /p:Configuration=Release /p:Platform=x64 /v:m 2>&1 | tail -20
+          MSI=$(ls Package/bin/*/Release/en-us/Package.msi | head -1)
+          cp -f "$MSI" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.msi"
+          ls -la "$GITHUB_WORKSPACE/out/"
+
+      - name: List artifacts
+        shell: bash
+        run: ls -la out/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-windows-${{ github.run_number }}
+          path: out/*
+          retention-days: 14
