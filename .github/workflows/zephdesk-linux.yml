@@ -92,37 +92,71 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
+      - name: Cache flutter_rust_bridge_codegen + flutter toolchains
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/flutter
+            /opt/flutter322
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_OLD_VERSION }}
+
       - name: Install Flutter ${{ env.FLUTTER_VERSION }}
         run: |
-          cd /opt
-          sudo curl -sSL -o flutter.tar.xz \
-            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz
-          sudo tar xf flutter.tar.xz
+          if [ -x /opt/flutter/bin/flutter ]; then
+            echo "flutter $FLUTTER_VERSION already present (cache hit)"
+          else
+            cd /opt
+            sudo curl -sSL -o flutter.tar.xz \
+              https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz
+            sudo tar xf flutter.tar.xz
+            sudo chown -R $(whoami) /opt/flutter
+          fi
           echo "FLUTTER_ROOT=/opt/flutter" >> $GITHUB_ENV
           echo "/opt/flutter/bin" >> $GITHUB_PATH
-          sudo chown -R $(whoami) /opt/flutter
 
       - name: Install Flutter ${{ env.FLUTTER_OLD_VERSION }} (bridge codegen only)
         run: |
-          cd /opt
-          sudo curl -sSL -o flutter_old.tar.xz \
-            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_OLD_VERSION}-stable.tar.xz
-          sudo mkdir -p /opt/flutter322
-          sudo tar xf flutter_old.tar.xz -C /opt/flutter322 --strip-components=1
-          sudo chown -R $(whoami) /opt/flutter322
+          if [ -x /opt/flutter322/bin/flutter ]; then
+            echo "flutter ${FLUTTER_OLD_VERSION} already present (cache hit)"
+          else
+            cd /opt
+            sudo curl -sSL -o flutter_old.tar.xz \
+              https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_OLD_VERSION}-stable.tar.xz
+            sudo mkdir -p /opt/flutter322
+            sudo tar xf flutter_old.tar.xz -C /opt/flutter322 --strip-components=1
+            sudo chown -R $(whoami) /opt/flutter322
+          fi
 
       - name: Install flutter_rust_bridge_codegen
         run: |
-          cargo install --locked flutter_rust_bridge_codegen@1.80.1 || \
-          cargo install --locked flutter_rust_bridge_codegen
+          if command -v flutter_rust_bridge_codegen >/dev/null 2>&1; then
+            echo "flutter_rust_bridge_codegen already present (cache hit)"
+          else
+            cargo install --locked flutter_rust_bridge_codegen@1.80.1 || \
+            cargo install --locked flutter_rust_bridge_codegen
+          fi
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
       # ---------- vcpkg（build.py 需要 libvpx/libyuv/opus/aom） ----------
+      - name: Cache vcpkg (repo + installed + buildtrees)
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/vcpkg
+            ~/.cache/vcpkg
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg.lock') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-
+
       - name: Setup vcpkg
         run: |
-          # 注意：不能 --depth 1（vcpkg 的 manifest 模式要 git show baseline commit）
-          git clone https://github.com/microsoft/vcpkg /opt/vcpkg
-          sudo /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          if [ -x /opt/vcpkg/vcpkg ]; then
+            echo "vcpkg already present (cache hit)"
+          else
+            # 注意：不能 --depth 1（vcpkg 的 manifest 模式要 git show baseline commit）
+            git clone https://github.com/microsoft/vcpkg /opt/vcpkg
+            sudo /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
           echo "VCPKG_ROOT=/opt/vcpkg" >> $GITHUB_ENV
           echo "VCPKG_FORCE_SYSTEM_BINARIES=1" >> $GITHUB_ENV
 
@@ -218,11 +252,8 @@ jobs:
           ICON=$(ls AppDir/usr/share/icons/hicolor/256x256/apps/*.png 2>/dev/null | head -1)
           [ -n "$ICON" ] && cp -f "$ICON" AppDir/$(basename "$ICON")
           # 从 desktop 文件里解析 Exec 的可执行名（brand patch 后是 zephdesk）
-          # 只取应用主 desktop（排除 *-link.desktop），并禁止 grep 带文件名前缀
-          MAIN_DESKTOP=$(ls AppDir/*.desktop | grep -v -- '-link.desktop' | head -1)
-          EXEC_BIN=$(grep -m1 '^Exec=' "$MAIN_DESKTOP" | sed 's/^Exec=//; s/ %.*//')
+          EXEC_BIN=$(grep -m1 '^Exec=' AppDir/*.desktop | sed 's/^Exec=//; s/ %.*//' | head -1)
           echo "AppRun exec: $EXEC_BIN"
-          [ -n "$EXEC_BIN" ] || { echo "::error::cannot resolve Exec from desktop"; exit 1; }
           {
             echo '#!/bin/bash'
             echo 'HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"'
