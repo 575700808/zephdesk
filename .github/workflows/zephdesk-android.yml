@@ -138,7 +138,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          ./flutter/build_android_deps.sh "${{ matrix.abi }}"
+          bash ./flutter/build_android_deps.sh "${{ matrix.abi }}"
 
       - name: Install Flutter ${{ env.FLUTTER_OLD_VERSION }} (bridge codegen only)
         run: |
