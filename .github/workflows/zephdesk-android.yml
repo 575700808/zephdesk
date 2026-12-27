@@ -66,7 +66,8 @@ jobs:
             libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxdo-dev libxfixes-dev llvm-dev nasm ninja-build \
             openjdk-17-jdk-headless pkg-config tree wget \
-            libayatana-appindicator3-dev libasound2-dev libc6-dev
+            libayatana-appindicator3-dev libasound2-dev libc6-dev \
+            gcc-multilib g++-multilib
           df -h
 
       - name: Set swap space
