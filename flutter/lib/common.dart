@@ -3781,24 +3781,24 @@ Widget loadPowered(BuildContext context) {
         launchUrl(Uri.parse('https://github.com/575700808/zephdesk'));
       },
       child: Opacity(
-          opacity: 0.5,
+          opacity: 0.8,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Image.asset(
                 'assets/powered_logo.png',
-                width: 16,
-                height: 16,
+                width: 28,
+                height: 28,
                 errorBuilder: (ctx, error, stackTrace) => const SizedBox.shrink(),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 8),
               Text(
                 "ZephDesk",
                 overflow: TextOverflow.clip,
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
-                    ?.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
+                    ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
               ),
             ],
           )),
