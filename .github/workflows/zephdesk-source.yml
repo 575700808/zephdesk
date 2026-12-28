@@ -1,0 +1,66 @@
+name: ZephDesk Source Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand_name:
+        description: "Brand display name"
+        required: false
+        default: "ZephDesk"
+      version:
+        description: "Version (defaults to Cargo.toml)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  source-package:
+    name: Source tar.gz + zip
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    env:
+      BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply ZephDesk brand patch
+        run: |
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          grep -m1 '^name' Cargo.toml
+
+      - name: Package source (tar.gz + zip)
+        run: |
+          set -euo pipefail
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          [ -n "${{ inputs.version }}" ] && VER="${{ inputs.version }}"
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          DIR="${SLUG}-${VER}"
+          echo "SLUG=$SLUG VER=$VER DIR=$DIR"
+          rm -rf /tmp/pkg && mkdir -p "/tmp/pkg/$DIR"
+          # 只打已跟踪文件（brand patch 后的工作区状态）
+          git ls-files -z | xargs -0 -I{} cp --parents -a {} "/tmp/pkg/$DIR/"
+          # submodule 里的文件也带上
+          if [ -f .gitmodules ]; then
+            git submodule foreach --recursive 'git ls-files -z | xargs -0 -I{} cp --parents -a {} "'"/tmp/pkg/$DIR/$toplevel/"'{}" 2>/dev/null || true'
+          fi
+          ( cd /tmp/pkg && tar -czf "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$DIR" )
+          ( cd /tmp/pkg && zip -qr "$GITHUB_WORKSPACE/${DIR}.zip" "$DIR" )
+          ls -la "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$GITHUB_WORKSPACE/${DIR}.zip"
+          echo "DIR=$DIR" >> $GITHUB_ENV
+
+      - name: Upload source packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-source-${{ github.run_number }}
+          path: |
+            ${{ env.DIR }}.tar.gz
+            ${{ env.DIR }}.zip
+          retention-days: 14
