@@ -39,24 +39,29 @@ jobs:
       - name: Package source (tar.gz + zip)
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
-          [ -n "${{ inputs.version }}" ] && VER="${{ inputs.version }}"
+          if [ -n "${{ inputs.version }}" ]; then VER="${{ inputs.version }}"; fi
           SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
           DIR="${SLUG}-${VER}"
           echo "SLUG=$SLUG VER=$VER DIR=$DIR"
           rm -rf /tmp/pkg && mkdir -p "/tmp/pkg/$DIR"
-          # 用 git archive（HEAD，未改名的原始跟踪文件），再叠加 brand patch 后的改动
+
+          # 1) HEAD 内容（未改名的原始跟踪文件）
           git archive --format=tar HEAD | tar -xf - -C "/tmp/pkg/$DIR"
-          # submodule 内容
-          git submodule foreach --recursive --quiet 'git archive --format=tar HEAD | tar -xf - -C "'"/tmp/pkg/$DIR/$toplevel"''
-          # 覆盖 brand patch 产生的改名/改内容文件（整个工作区 rsync 覆盖）
-          for f in Cargo.toml build.py scripts/brand_patch_full.py; do
-            cp -f "$f" "/tmp/pkg/$DIR/$f"
-          done
+          # 2) submodule（递归）内容
+          git submodule foreach --recursive --quiet 'git archive --format=tar HEAD | tar -xf - -C "/tmp/pkg/'"$DIR"'/$path"' || true
+          # 3) 用 brand patch 后的工作区覆盖文件（改名 + 改内容）
+          #    —— 这里直接整树覆盖，改名后的新文件名也一起带进去
+          tar --exclude='.git' --exclude='target' --exclude='build' \
+              --exclude='flutter/build' --exclude='third_party' \
+              -cf - . | tar -xf - -C "/tmp/pkg/$DIR"
+          # 4) 去掉 HEAD 里的旧名字（brand patch 已把它们改名）
+          rm -f "/tmp/pkg/$DIR/res/rustdesk.desktop" "/tmp/pkg/$DIR/res/rustdesk-link.desktop" "/tmp/pkg/$DIR/res/rustdesk.service"
+
           ( cd /tmp/pkg && tar -czf "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$DIR" )
           ( cd /tmp/pkg && zip -qr "$GITHUB_WORKSPACE/${DIR}.zip" "$DIR" )
-          ls -la "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$GITHUB_WORKSPACE/${DIR}.zip"
+          ls -lh "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$GITHUB_WORKSPACE/${DIR}.zip"
           echo "DIR=$DIR" >> $GITHUB_ENV
 
       - name: Upload source packages
