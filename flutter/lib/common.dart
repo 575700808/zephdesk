@@ -3774,36 +3774,54 @@ Widget loadPowered(BuildContext context) {
   if (bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
     return SizedBox.shrink();
   }
-  return MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: GestureDetector(
-      onTap: () {
-        launchUrl(Uri.parse('https://github.com/575700808/zephdesk'));
-      },
-      child: Opacity(
-          opacity: 0.8,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Image.asset(
-                'assets/powered_logo.png',
-                width: 28,
-                height: 28,
-                errorBuilder: (ctx, error, stackTrace) => const SizedBox.shrink(),
+  final muted = Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.55);
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      // logo + ZephDesk  -> 项目主页
+      InkWell(
+        onTap: () {
+          launchUrl(Uri.parse('https://github.com/575700808/zephdesk'));
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              'assets/powered_logo.png',
+              width: 28,
+              height: 28,
+              errorBuilder: (ctx, error, stackTrace) => const SizedBox.shrink(),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              "ZephDesk",
+              overflow: TextOverflow.clip,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 2),
+      // Powered by 575700808 -> GitHub 主页
+      InkWell(
+        onTap: () {
+          launchUrl(Uri.parse('https://github.com/575700808'));
+        },
+        child: Text(
+          "Powered by 575700808",
+          overflow: TextOverflow.clip,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: muted,
               ),
-              const SizedBox(width: 8),
-              Text(
-                "ZephDesk",
-                overflow: TextOverflow.clip,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-            ],
-          )),
-    ),
-  ).marginOnly(top: 6);
+        ),
+      ),
+    ],
+  ).paddingOnly(left: 4, bottom: 6);
 }
 
 const _kDefaultLogoAsset = 'assets/logo.png';
