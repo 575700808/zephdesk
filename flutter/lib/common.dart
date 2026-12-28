@@ -3778,17 +3778,29 @@ Widget loadPowered(BuildContext context) {
     cursor: SystemMouseCursors.click,
     child: GestureDetector(
       onTap: () {
-        launchUrl(Uri.parse('https://rustdesk.com'));
+        launchUrl(Uri.parse('https://github.com/575700808/zephdesk'));
       },
       child: Opacity(
           opacity: 0.5,
-          child: Text(
-            translate("powered_by_me"),
-            overflow: TextOverflow.clip,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(fontSize: 9, decoration: TextDecoration.underline),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/powered_logo.png',
+                width: 12,
+                height: 12,
+                errorBuilder: (ctx, error, stackTrace) => const SizedBox.shrink(),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                translate("powered_by_me"),
+                overflow: TextOverflow.clip,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(fontSize: 9, decoration: TextDecoration.underline),
+              ),
+            ],
           )),
     ),
   ).marginOnly(top: 6);
