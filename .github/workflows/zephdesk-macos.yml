@@ -156,10 +156,13 @@ jobs:
         if: ${{ matrix.arch == 'aarch64' }}
         shell: bash
         run: |
-          # --screencapturekit 会引入额外依赖；上游 Cargo.lock 没包含，--locked 会直接失败。
-          # 这里只更新锁文件，不编译。
-          cargo update --workspace 2>&1 | tail -5 || true
+          # build.py 里用的是 cargo build --locked。
+          # --screencapturekit 会引入额外依赖，上游 Cargo.lock 没包含这些条目，
+          # 所以先真正跑一次 cargo check（不带 --locked）让 cargo 把锁文件补齐，再正常 build。
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo check --release --lib --features hwcodec,flutter,unix-file-copy-paste,screencapturekit 2>&1 | tail -5 || true
           git diff --stat Cargo.lock || true
+          grep -c 'screencapturekit' Cargo.lock || true
 
       - name: Build (cargo + flutter)
         shell: bash
