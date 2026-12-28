@@ -152,6 +152,15 @@ jobs:
             --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -20
 
       # ---------- 构建 ----------
+      - name: Update Cargo.lock for the macOS arm64 feature set
+        if: ${{ matrix.arch == 'aarch64' }}
+        shell: bash
+        run: |
+          # --screencapturekit 会引入额外依赖；上游 Cargo.lock 没包含，--locked 会直接失败。
+          # 这里只更新锁文件，不编译。
+          cargo update --workspace 2>&1 | tail -5 || true
+          git diff --stat Cargo.lock || true
+
       - name: Build (cargo + flutter)
         shell: bash
         run: |
