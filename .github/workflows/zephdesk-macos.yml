@@ -217,13 +217,14 @@ jobs:
 
       - name: Build (cargo + flutter)
         shell: bash
-        env:
-          # Intel runner 上 release 的 fat LTO + codegen-units=1 会把内存打爆
-          # （上一轮 runner lost communication，就是 OOM 被杀）。
-          # 只对 x86_64 关 LTO 并放宽 codegen-units，换内存换时间。
-          CARGO_PROFILE_RELEASE_LTO: ${{ matrix.arch == 'x86_64' && 'false' || '' }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.arch == 'x86_64' && '16' || '' }}
         run: |
+          # Intel runner 上 release 的 fat LTO + codegen-units=1 会把内存打爆
+          # （runner lost communication = OOM 被杀）。只对 x86_64 关 LTO 并放宽 codegen-units。
+          # 注意：不能给 aarch64 传空字符串（cargo 会因为解析空值直接报错）。
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then
+            echo "CARGO_PROFILE_RELEASE_LTO=false" >> $GITHUB_ENV
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> $GITHUB_ENV
+          fi
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             MIN_MACOS_VERSION="12.3"
             sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py || true
