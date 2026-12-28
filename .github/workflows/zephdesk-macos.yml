@@ -217,6 +217,12 @@ jobs:
 
       - name: Build (cargo + flutter)
         shell: bash
+        env:
+          # Intel runner 上 release 的 fat LTO + codegen-units=1 会把内存打爆
+          # （上一轮 runner lost communication，就是 OOM 被杀）。
+          # 只对 x86_64 关 LTO 并放宽 codegen-units，换内存换时间。
+          CARGO_PROFILE_RELEASE_LTO: ${{ matrix.arch == 'x86_64' && 'false' || '' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.arch == 'x86_64' && '16' || '' }}
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             MIN_MACOS_VERSION="12.3"
