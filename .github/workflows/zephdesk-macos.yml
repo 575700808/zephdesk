@@ -114,6 +114,13 @@ jobs:
           name: ${{ matrix.bridge_artifact }}
           path: ./
 
+      - name: Re-apply brand patch after bridge restore
+        run: |
+          # bridge 产物里还是 RustdeskImpl，和 native_model.dart 的 ZephdeskImpl 对不上；
+          # bridge 恢复之后再跑一遍 brand patch 把两边对齐。
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          grep -c 'ZephdeskImpl' flutter/lib/generated_bridge.dart || true
+
       - name: flutter pub get (lockfile enforced)
         working-directory: flutter
         run: flutter pub get --enforce-lockfile 2>&1 | tail -5
