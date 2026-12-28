@@ -71,7 +71,7 @@ jobs:
             [ "$found" = "1" ] || echo "::warning::no macOS dmg artifact found in recent runs"
           }
           dl_mac
-          dl zephdesk-source.yml source
+          # 源码包不再自打：GitHub Release 页面自带 Source code (zip / tar.gz)
           find dist -type f | head -40
           du -sh dist
 
