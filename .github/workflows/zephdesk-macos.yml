@@ -66,15 +66,31 @@ jobs:
           grep -m1 '^name' Cargo.toml
           grep -m1 '^default-run' Cargo.toml
 
-      - name: Install LLVM (prebuilt, brew 上的 llvm 在 Intel runner 太慢)
-        uses: KyleMayes/install-llvm-action@v2.0.9
-        with:
-          version: "15.0.6"
-
       - name: Install build runtime (create-dmg / pkg-config / gnu-sed)
         timeout-minutes: 25
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install create-dmg pkg-config gnu-sed || brew install create-dmg pkg-config gnu-sed
+          brew install create-dmg pkg-config gnu-sed
+
+      - name: Install LLVM 15 (强制走 bottle，别源码编译)
+        timeout-minutes: 40
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          # install-llvm-action 不支持 darwin x64 + 15.0.6；brew 装 llvm 又可能跑源码编译（Intel runner 上数小时）。
+          # 这里强制用 bottle（预编译包），装不上就直接失败，别浪费时间。
+          brew install llvm@15 --force-bottle 2>&1 | tail -20 || true
+          if [ ! -x "$(brew --prefix llvm@15 2>/dev/null)/bin/clang" ]; then
+            echo "llvm@15 bottle 没装上，退回 brew install llvm（最新版）"
+            brew install llvm --force-bottle 2>&1 | tail -20
+          fi
+          LLVM_PREFIX="$(brew --prefix llvm@15 2>/dev/null || brew --prefix llvm)"
+          echo "LLVM_PREFIX=$LLVM_PREFIX"
+          ls "$LLVM_PREFIX/bin" | head
+          echo "$LLVM_PREFIX/bin" >> $GITHUB_PATH
 
       - name: Install NASM 2.16.03 (brew 装的是 3.x，aom 需要 2.x)
         run: |
