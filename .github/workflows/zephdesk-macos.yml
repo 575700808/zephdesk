@@ -194,6 +194,20 @@ jobs:
           git diff --stat Cargo.lock || true
           grep -c 'screencapturekit' Cargo.lock || true
 
+      - name: Export macOS SDK path for bindgen / cc
+        shell: bash
+        run: |
+          # 这轮 runner 上 kcp-sys 的 bindgen 报 `stdlib.h file not found`（找不到 SDK 头文件）。
+          # 直接把 CLT 的 SDK 路径喂给 bindgen 和 cc。
+          SDK=$(xcrun --show-sdk-path 2>/dev/null || echo "")
+          echo "SDK=$SDK"
+          if [ -n "$SDK" ]; then
+            echo "SDKROOT=$SDK" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=-isysroot $SDK -I$SDK/usr/include" >> "$GITHUB_ENV"
+            echo "CFLAGS=-isysroot $SDK -I$SDK/usr/include" >> "$GITHUB_ENV"
+            ls "$SDK/usr/include/stdlib.h" || true
+          fi
+
       - name: Build (cargo + flutter)
         shell: bash
         run: |
