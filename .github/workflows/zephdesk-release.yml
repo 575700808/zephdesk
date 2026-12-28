@@ -1,0 +1,126 @@
+name: ZephDesk Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag / version (e.g. 1.5.5)"
+        required: true
+        default: "1.5.5"
+      linux_run:
+        description: "Linux workflow run id (留空=自动找最近 success)"
+        required: false
+        default: ""
+      android_run:
+        description: "Android workflow run id"
+        required: false
+        default: ""
+      windows_run:
+        description: "Windows workflow run id"
+        required: false
+        default: ""
+      macos_run:
+        description: "macOS workflow run id"
+        required: false
+        default: ""
+      source_run:
+        description: "Source package workflow run id"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish ZephDesk ${{ inputs.tag }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Resolve run ids
+        id: runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pick() {
+            local wf="$1" given="$2"
+            if [ -n "$given" ]; then echo "$given"; return 0; fi
+            gh run list --workflow "$wf" --status success --limit 1 --json databaseId \
+              | jq -r '.[0].databaseId // empty'
+          }
+          L=$(pick zephdesk-linux.yml "${{ inputs.linux_run }}")
+          A=$(pick zephdesk-android.yml "${{ inputs.android_run }}")
+          W=$(pick zephdesk-windows.yml "${{ inputs.windows_run }}")
+          M=$(pick zephdesk-macos.yml "${{ inputs.macos_run }}")
+          S=$(pick zephdesk-source.yml "${{ inputs.source_run }}")
+          echo "linux=$L android=$A windows=$W macos=$M source=$S"
+          echo "linux=$L" >> "$GITHUB_OUTPUT"
+          echo "android=$A" >> "$GITHUB_OUTPUT"
+          echo "windows=$W" >> "$GITHUB_OUTPUT"
+          echo "macos=$M" >> "$GITHUB_OUTPUT"
+          echo "source=$S" >> "$GITHUB_OUTPUT"
+          [ -n "$L$A$W$M$S" ] || { echo "::error::no successful runs found"; exit 1; }
+
+      - name: Download artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          dl() {
+            local name="$1" run="$2"
+            [ -n "$run" ] || { echo "skip $name (no run)"; return 0; }
+            echo "== download $name from run $run =="
+            gh run download "$run" -R "${{ github.repository }}" -D "dist/$name" || {
+              echo "::warning::artifact download failed for $name"; return 0; }
+          }
+          dl linux "${{ steps.runs.outputs.linux }}"
+          dl android "${{ steps.runs.outputs.android }}"
+          dl windows "${{ steps.runs.outputs.windows }}"
+          dl macos "${{ steps.runs.outputs.macos }}"
+          dl source "${{ steps.runs.outputs.source }}"
+          find dist -type f | head -60
+          du -sh dist
+
+      - name: Flatten and rename to rustdesk-style names
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ inputs.tag }}"
+          OUT=release
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          # 从各 dist 目录里挑文件，按 rustdesk 的命名规则改前缀
+          find dist -type f | while read -r f; do
+            b=$(basename "$f")
+            case "$b" in
+              *.deb|*.rpm|*.AppImage|*.msi|*.exe|*.dmg|*.apk|*.zip|*.tar.gz|*.zst|*.flatpak)
+                nb=$(echo "$b" | sed -e "s/^rustdesk-/${V}-/" -e 's/^rustdesk-/zephdesk-/')
+                cp -f "$f" "$OUT/$nb"
+                ;;
+            esac
+          done
+          ls -la "$OUT"
+          echo "---"
+          ls "$OUT" | wc -l
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: ${{ inputs.tag }}
+          draft: false
+          prerelease: false
+          files: release/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
