@@ -192,9 +192,14 @@ jobs:
           # 在没有 Xcode SDK 头文件时报 `stdlib.h not found`。
           # 改用 `cargo metadata`（只解析依赖、不编译），同样能让 cargo 把锁文件补齐。
           export PATH="$HOME/.cargo/bin:$PATH"
-          cargo metadata --format-version 1 --features hwcodec,flutter,unix-file-copy-paste,screencapturekit > /dev/null 2>&1 ||             cargo regenerate-lockfile 2>/dev/null || true
+          FEATS="hwcodec,flutter,unix-file-copy-paste"
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            FEATS="$FEATS,screencapturekit"
+          fi
+          echo "features: $FEATS"
+          cargo metadata --format-version 1 --features "$FEATS" > /dev/null 2>&1 || true
           git diff --stat Cargo.lock || true
-          grep -c 'screencapturekit' Cargo.lock || true
+          grep -c 'zephdesk' Cargo.lock || true
 
       - name: Export macOS SDK path for bindgen / cc
         shell: bash
