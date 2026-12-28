@@ -159,7 +159,13 @@ def main():
                 continue
             fp = os.path.join(root, fn)
             if fn == "generated_bridge.dart":
-                continue  # 这个文件是刚生成的，已经是新类名了
+                # bridge 产物：如果存在就一起改，保证 native_model.dart 的引用能对上
+                s_ = load(fp)
+                s2 = s_.replace("RustdeskImpl", cap + "Impl").replace("Rustdesk", cap)
+                if s2 != s_:
+                    save(fp, s2)
+                    changed.append(os.path.relpath(fp, src))
+                continue
             if os.path.basename(root) == "web":
                 continue  # web 端自有的 RustdeskImpl 实现，不跟 bridge 走
             s_ = load(fp)
