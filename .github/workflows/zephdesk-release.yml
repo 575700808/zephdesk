@@ -36,8 +36,16 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           pick() {
-            gh run list --workflow "$1" --status success --limit 1 --json databaseId \
-              | jq -r '.[0].databaseId // empty'
+            # 优先取完成的成功 run；没有就退一步取「还在跑但已有成功 artifact」的最近 run
+            local r
+            r=$(gh run list --workflow "$1" --status success --limit 1 --json databaseId \
+              | jq -r '.[0].databaseId // empty')
+            if [ -z "$r" ]; then
+              r=$(gh run list --workflow "$1" --limit 5 --json databaseId,status \
+                | jq -r '.[] | select(.status!="completed") | .databaseId' | head -1)
+              echo "::warning::no completed-success run for $1, fallback to in-progress run $r" >&2
+            fi
+            echo "$r"
           }
           dl() {
             local wf="$1" dest="$2"
