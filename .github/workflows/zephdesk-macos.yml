@@ -1,0 +1,201 @@
+name: ZephDesk macOS Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      brand_name:
+        description: "Brand display name"
+        required: false
+        default: "ZephDesk"
+
+permissions:
+  contents: read
+
+env:
+  BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+  FLUTTER_VERSION: "3.24.5"
+  FLUTTER_MACOS_ARM_VERSION: "3.44.9"
+  RUST_VERSION: "1.81"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  # ---------- 1. 生成 bridge（复用仓库自带的 bridge.yml，两个 Flutter 版本各一份）----------
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
+  # ---------- 2. macOS：x86_64 / aarch64 ----------
+  build-macos:
+    name: macOS ${{ matrix.arch }} (dmg)
+    runs-on: ${{ matrix.os }}
+    needs: [generate-bridge]
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: macos-26-intel
+            target: x86_64-apple-darwin
+            vcpkg_triplet: x64-osx
+            extra_build_args: ""
+            extra_cargo_features: ""
+            flutter_version: "3.24.5"
+            bridge_artifact: bridge-artifact
+          - arch: aarch64
+            os: macos-26
+            target: aarch64-apple-darwin
+            vcpkg_triplet: arm64-osx
+            extra_build_args: "--screencapturekit"
+            extra_cargo_features: ",screencapturekit"
+            flutter_version: "3.44.9"
+            bridge_artifact: bridge-artifact-flutter-3.44
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      # ---------- 品牌补丁（rustdesk -> ZephDesk） ----------
+      - name: Apply ZephDesk brand patch
+        run: |
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          grep -m1 '^name' Cargo.toml
+          grep -m1 '^default-run' Cargo.toml
+
+      - name: Install build runtime
+        run: |
+          brew install llvm create-dmg pkg-config nasm gnu-sed
+          echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH
+
+      - name: Install NASM 2.16.03 (brew 装的是 3.x，aom 需要 2.x)
+        run: |
+          wget -q https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+          unzip -o -q nasm-2.16.03-macosx.zip
+          sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+          nasm --version
+
+      - name: Install Flutter ${{ matrix.flutter_version }}
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: ${{ matrix.flutter_version }}
+
+      - name: Keep CocoaPods for Flutter 3.44 (arm64)
+        if: ${{ matrix.arch == 'aarch64' }}
+        run: flutter config --no-enable-swift-package-manager
+
+      - name: Patch flutter (x86_64, 3.24.5)
+        if: ${{ matrix.arch == 'x86_64' }}
+        run: |
+          cd $(dirname $(dirname $(which flutter)))
+          if [[ "3.24.5" == "${{ matrix.flutter_version }}" ]]; then
+            git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          fi
+
+      - name: Workaround for flutter issue 133533
+        run: |
+          cd "$(dirname $(which flutter))"
+          sed -i -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' ../packages/flutter/lib/src/scheduler/binding.dart
+
+      - name: Patch sources for Flutter 3.44 (arm64)
+        if: ${{ matrix.arch == 'aarch64' }}
+        shell: bash
+        run: |
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.bridge_artifact }}
+          path: ./
+
+      - name: flutter pub get (lockfile enforced)
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile 2>&1 | tail -5
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+          components: rustfmt
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: macos-cargo-${{ matrix.arch }}-
+
+      # ---------- vcpkg ----------
+      - name: Setup vcpkg
+        run: |
+          if [ ! -x /usr/local/share/vcpkg/vcpkg ]; then
+            git clone https://github.com/microsoft/vcpkg /usr/local/share/vcpkg
+            bash /usr/local/share/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
+          echo "VCPKG_ROOT=/usr/local/share/vcpkg" >> $GITHUB_ENV
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.vcpkg_triplet }}
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet ${{ matrix.vcpkg_triplet }} \
+            --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -20
+
+      # ---------- 构建 ----------
+      - name: Build (cargo + flutter)
+        shell: bash
+        run: |
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            MIN_MACOS_VERSION="12.3"
+            sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/" build.py || true
+            sed -i '' -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile || true
+            sed -i '' -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS_VERSION}\"/" Cargo.toml || true
+            sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj || true
+            echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> $GITHUB_ENV
+          fi
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          python3 ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.extra_build_args }} 2>&1 | tail -60
+
+      - name: Locate built app
+        shell: bash
+        run: |
+          ls -la flutter/build/macos/Build/Products/Release/ || true
+          APP=$(ls -d flutter/build/macos/Build/Products/Release/*.app 2>/dev/null | head -1)
+          echo "APP=$APP"
+          [ -n "$APP" ] || { echo "::error::no .app bundle produced"; exit 1; }
+          echo "APP=$APP" >> $GITHUB_ENV
+
+      - name: Create unsigned dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_NAME=$(basename "$APP")
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          echo "APP_NAME=$APP_NAME VER=$VER SLUG=$SLUG"
+          CREATE_DMG="$(command -v create-dmg)"
+          CREATE_DMG="$(readlink -f "$CREATE_DMG")"
+          sed -i '' -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG"
+          rm -f *.dmg || true
+          create-dmg --icon "$APP_NAME" 200 190 --hide-extension "$APP_NAME" \
+            --window-size 800 400 --app-drop-link 600 185 \
+            "${SLUG}-${VER}-${{ matrix.arch }}.dmg" "$APP"
+          ls -la *.dmg
+          echo "DMG=${SLUG}-${VER}-${{ matrix.arch }}.dmg" >> $GITHUB_ENV
+
+      - name: Upload dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-macos-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ env.DMG }}
+          retention-days: 14
