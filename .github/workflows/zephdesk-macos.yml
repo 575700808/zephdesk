@@ -185,10 +185,12 @@ jobs:
         shell: bash
         run: |
           # build.py 里用的是 cargo build --locked。
-          # --screencapturekit 会引入额外依赖，上游 Cargo.lock 没包含这些条目，
-          # 所以先真正跑一次 cargo check（不带 --locked）让 cargo 把锁文件补齐，再正常 build。
+          # --screencapturekit 会引入额外依赖，上游 Cargo.lock 没包含这些条目。
+          # 注意：不能用 `cargo check` 来补锁 —— 它会触发 kcp-sys 的 bindgen，
+          # 在没有 Xcode SDK 头文件时报 `stdlib.h not found`。
+          # 改用 `cargo metadata`（只解析依赖、不编译），同样能让 cargo 把锁文件补齐。
           export PATH="$HOME/.cargo/bin:$PATH"
-          cargo check --release --lib --features hwcodec,flutter,unix-file-copy-paste,screencapturekit 2>&1 | tail -5 || true
+          cargo metadata --format-version 1 --features hwcodec,flutter,unix-file-copy-paste,screencapturekit > /dev/null 2>&1 ||             cargo regenerate-lockfile 2>/dev/null || true
           git diff --stat Cargo.lock || true
           grep -c 'screencapturekit' Cargo.lock || true
 
