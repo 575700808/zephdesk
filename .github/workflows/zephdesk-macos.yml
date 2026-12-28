@@ -180,8 +180,10 @@ jobs:
             --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -20
 
       # ---------- 构建 ----------
-      - name: Update Cargo.lock for the macOS arm64 feature set
-        if: ${{ matrix.arch == 'aarch64' }}
+      - name: Sync Cargo.lock with brand-patched Cargo.toml
+        # brand patch 把 Cargo.toml 的 name 改成 zephdesk，而 Cargo.lock 里还是 rustdesk；
+        # 另外 arm64 的 screencapturekit feature 也会引入额外依赖。
+        # 用 cargo metadata（只解析依赖、不编译）让 cargo 把锁文件补齐。
         shell: bash
         run: |
           # build.py 里用的是 cargo build --locked。
