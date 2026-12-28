@@ -66,10 +66,15 @@ jobs:
           grep -m1 '^name' Cargo.toml
           grep -m1 '^default-run' Cargo.toml
 
-      - name: Install build runtime
+      - name: Install LLVM (prebuilt, brew 上的 llvm 在 Intel runner 太慢)
+        uses: KyleMayes/install-llvm-action@v2.0.9
+        with:
+          version: "15.0.6"
+
+      - name: Install build runtime (create-dmg / pkg-config / gnu-sed)
+        timeout-minutes: 25
         run: |
-          brew install llvm create-dmg pkg-config nasm gnu-sed
-          echo "$(brew --prefix llvm)/bin" >> $GITHUB_PATH
+          brew install create-dmg pkg-config gnu-sed || brew install create-dmg pkg-config gnu-sed
 
       - name: Install NASM 2.16.03 (brew 装的是 3.x，aom 需要 2.x)
         run: |
