@@ -174,6 +174,19 @@ def main():
                 save(fp, s2)
                 changed.append(os.path.relpath(fp, src))
 
+    # 4.9) i18n 界面文案：src/lang/*.rs 里的 RustDesk -> 品牌名
+    #      例如 powered_by_me = "由 RustDesk 提供支持" -> "由 ZephDesk 提供支持"
+    lang_dir = os.path.join(src, "src", "lang")
+    if os.path.isdir(lang_dir):
+        for fn in os.listdir(lang_dir):
+            if not fn.endswith(".rs"):
+                continue
+            fp = os.path.join(lang_dir, fn)
+            s = load(fp)
+            if "RustDesk" in s:
+                save(fp, s.replace("RustDesk", display))
+                changed.append(os.path.relpath(fp, src))
+
     # 5) 源码里遗留的旧品牌常量 FreedomDesk
     for base in (os.path.join(src, "src"),
                  os.path.join(src, "libs", "hbb_common", "src")):
