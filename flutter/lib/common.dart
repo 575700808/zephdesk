@@ -3787,18 +3787,18 @@ Widget loadPowered(BuildContext context) {
             children: [
               Image.asset(
                 'assets/powered_logo.png',
-                width: 12,
-                height: 12,
+                width: 16,
+                height: 16,
                 errorBuilder: (ctx, error, stackTrace) => const SizedBox.shrink(),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 5),
               Text(
-                translate("powered_by_me"),
+                "ZephDesk",
                 overflow: TextOverflow.clip,
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
-                    ?.copyWith(fontSize: 9, decoration: TextDecoration.underline),
+                    ?.copyWith(fontSize: 11, fontWeight: FontWeight.w600),
               ),
             ],
           )),
