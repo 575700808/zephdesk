@@ -37,6 +37,7 @@ jobs:
           grep -m1 '^name' Cargo.toml
 
       - name: Package source (tar.gz + zip)
+        shell: bash
         run: |
           set -euo pipefail
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
@@ -45,12 +46,14 @@ jobs:
           DIR="${SLUG}-${VER}"
           echo "SLUG=$SLUG VER=$VER DIR=$DIR"
           rm -rf /tmp/pkg && mkdir -p "/tmp/pkg/$DIR"
-          # 只打已跟踪文件（brand patch 后的工作区状态）
-          git ls-files -z | xargs -0 -I{} cp --parents -a {} "/tmp/pkg/$DIR/"
-          # submodule 里的文件也带上
-          if [ -f .gitmodules ]; then
-            git submodule foreach --recursive 'git ls-files -z | xargs -0 -I{} cp --parents -a {} "'"/tmp/pkg/$DIR/$toplevel/"'{}" 2>/dev/null || true'
-          fi
+          # 用 git archive（HEAD，未改名的原始跟踪文件），再叠加 brand patch 后的改动
+          git archive --format=tar HEAD | tar -xf - -C "/tmp/pkg/$DIR"
+          # submodule 内容
+          git submodule foreach --recursive --quiet 'git archive --format=tar HEAD | tar -xf - -C "'"/tmp/pkg/$DIR/$toplevel"''
+          # 覆盖 brand patch 产生的改名/改内容文件（整个工作区 rsync 覆盖）
+          for f in Cargo.toml build.py scripts/brand_patch_full.py; do
+            cp -f "$f" "/tmp/pkg/$DIR/$f"
+          done
           ( cd /tmp/pkg && tar -czf "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$DIR" )
           ( cd /tmp/pkg && zip -qr "$GITHUB_WORKSPACE/${DIR}.zip" "$DIR" )
           ls -la "$GITHUB_WORKSPACE/${DIR}.tar.gz" "$GITHUB_WORKSPACE/${DIR}.zip"
