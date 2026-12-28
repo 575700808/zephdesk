@@ -57,7 +57,20 @@ jobs:
           dl zephdesk-linux.yml linux
           dl zephdesk-android.yml android
           dl zephdesk-windows.yml windows
-          dl zephdesk-macos.yml macos
+          # macOS：run 可能还 in_progress（x86_64 未完成），扫最近 6 个 run 找带 dmg 的 artifact
+          dl_mac() {
+            local runs run found=0
+            runs=$(gh run list --workflow zephdesk-macos.yml --limit 6 --json databaseId | jq -r '.[].databaseId')
+            for run in $runs; do
+              gh run download "$run" -R "${{ github.repository }}" -D "dist/macos" >/dev/null 2>&1 || continue
+              if find dist/macos -name '*.dmg' | grep -q .; then
+                echo "macos dmg from run $run"; found=1; break
+              fi
+              rm -rf dist/macos
+            done
+            [ "$found" = "1" ] || echo "::warning::no macOS dmg artifact found in recent runs"
+          }
+          dl_mac
           dl zephdesk-source.yml source
           find dist -type f | head -40
           du -sh dist
