@@ -190,20 +190,19 @@ jobs:
       - name: Install flutter-elinux (aarch64 only)
         if: ${{ matrix.arch == 'aarch64' }}
         run: |
-          if [ -d /opt/flutter-elinux/.git ]; then
-            echo "flutter-elinux already present"
-          else
-            sudo git clone https://github.com/sony/flutter-elinux.git /opt/flutter-elinux || true
-            cd /opt/flutter-elinux
-            sudo git reset --hard ac5e8387cdeadece7ed747d99da24d02adb354a6 || true
-            sudo chown -R $(whoami) /opt/flutter-elinux
-            mkdir -p /opt/flutter-elinux/flutter/bin/cache/downloads
-            chmod -R u+w /opt/flutter-elinux
-            /opt/flutter-elinux/bin/flutter-elinux doctor -v || true
-            /opt/flutter-elinux/bin/flutter-elinux precache --linux || true
+          # 注意：不要 sudo clone —— flutter-elinux 自己要在 flutter/ 里 git clone，
+          # 目录属于 root 时它写不进去（报 "flutter is not a git directory"）。
+          cd $HOME
+          if [ ! -d $HOME/flutter-elinux/.git ]; then
+            git clone https://github.com/sony/flutter-elinux.git $HOME/flutter-elinux || true
+            cd $HOME/flutter-elinux
+            git reset --hard ac5e8387cdeadece7ed747d99da24d02adb354a6 || true
           fi
+          export PATH=$HOME/flutter-elinux/bin:$PATH
+          flutter-elinux doctor -v || true
+          flutter-elinux precache --linux || true
           cp -R /opt/flutter/bin/cache/artifacts/engine/linux-x64/shader_lib \
-                /opt/flutter-elinux/flutter/bin/cache/artifacts/engine/linux-arm64/ 2>/dev/null || true
+                $HOME/flutter-elinux/flutter/bin/cache/artifacts/engine/linux-arm64/ 2>/dev/null || true
 
       - name: Install Flutter ${{ env.FLUTTER_OLD_VERSION }} (bridge codegen only)
         run: |
@@ -269,7 +268,7 @@ jobs:
       - name: flutter pub get
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            export PATH=/opt/flutter-elinux/bin:$PATH
+            export PATH=$HOME/flutter-elinux/bin:$PATH
             cd flutter && flutter-elinux pub get --enforce-lockfile 2>&1 | tail -3
           else
             export PATH=/opt/flutter/bin:$PATH
@@ -291,11 +290,9 @@ jobs:
           DEB_ARCH: ${{ matrix.deb_arch }}
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            export PATH=/opt/flutter-elinux/bin:$HOME/.cargo/bin:$PATH
-            export FLUTTER_ROOT=/opt/flutter-elinux/flutter
-            echo "FLUTTER_ROOT=/opt/flutter-elinux/flutter" >> $GITHUB_ENV
-            # flutter-elinux 要求 flutter 目录是 git 仓库
-            git -C /opt/flutter-elinux submodule update --init 2>/dev/null || true
+            export PATH=$HOME/flutter-elinux/bin:$HOME/.cargo/bin:$PATH
+            export FLUTTER_ROOT=$HOME/flutter-elinux/flutter
+            echo "FLUTTER_ROOT=$HOME/flutter-elinux/flutter" >> $GITHUB_ENV
             sed -i "s/flutter build linux --release/flutter-elinux build linux --release/g" ./build.py
             sed -i "s|x64/release|arm64/release|g" ./build.py
           else
