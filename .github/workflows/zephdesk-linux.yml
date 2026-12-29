@@ -494,6 +494,7 @@ jobs:
             ls -l "${PWD}"
           dockerRunArgs: |
             --volume "${PWD}:/workspace"
+            --volume /lib/aarch64-linux-gnu:/host-aarch64-libs:ro
           shell: /bin/bash
           install: |
             apt-get update
@@ -709,6 +710,15 @@ jobs:
           docker run --privileged --rm tonistiigi/binfmt --install arm/v7
           ls /proc/sys/fs/binfmt_misc/ | grep -i arm || true
 
+      - name: Bootstrap vcpkg on host (arm64 native; gcc-8 in 18.04 container cannot build 2026 vcpkg)
+        run: |
+          if [ ! -x "$PWD/.vcpkg-host/vcpkg" ]; then
+            git clone https://github.com/microsoft/vcpkg "$PWD/.vcpkg-host"
+            git -C "$PWD/.vcpkg-host" reset --hard ${{ env.VCPKG_COMMIT_ID }}
+            "$PWD/.vcpkg-host/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          test -x "$PWD/.vcpkg-host/vcpkg"
+
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
         name: Build zephdesk sciter binary for armv7
         id: sciter
@@ -769,18 +779,7 @@ jobs:
             popd
             rm -rf /tmp/cmake
             export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
-            export VCPKG_ROOT=/opt/artifacts/vcpkg
-            mkdir -p /opt/artifacts
-            pushd /opt/artifacts
-            rm -rf vcpkg
-            git clone https://github.com/microsoft/vcpkg
-            pushd vcpkg
-            git reset --hard ${{ env.VCPKG_COMMIT_ID }}
-            export VCPKG_FORCE_SYSTEM_BINARIES=1
-            CC=/usr/bin/gcc-8 CXX=/usr/bin/g++-8 sh bootstrap-vcpkg.sh -disableMetrics
-            test -x /opt/artifacts/vcpkg/vcpkg || { echo "::error::vcpkg bootstrap did not produce binary"; exit 1; }
-            popd
-            popd
+            # vcpkg 二进制由宿主步骤 bootstrap（arm64 原生），VCPKG_ROOT 指向挂载的 /workspace/.vcpkg-host
             pushd /opt
             wget --output-document rust.tar.gz https://static.rust-lang.org/dist/rust-${{ env.RUST_TOOLCHAIN_VERSION }}-armv7-unknown-linux-gnueabihf.tar.gz
             RUST_SHA256=bd876a75f72040d96be2fb882770b16b482ac0ab15d7e3ad24e6d25b7c74bcf7
@@ -806,9 +805,13 @@ jobs:
               [source.crates-io]
               registry = 'sparse+https://index.crates.io/'
             """ > ~/.cargo/config
-            export VCPKG_ROOT=/opt/artifacts/vcpkg
+            export VCPKG_ROOT=/workspace/.vcpkg-host
+            export VCPKG_FORCE_SYSTEM_BINARIES=1
             export USE_AOM_391=1
-            if ! $VCPKG_ROOT/vcpkg install --triplet arm-linux --x-install-root="$VCPKG_ROOT/installed"; then
+            # arm64 的 vcpkg 二进制：内核就是 arm64，用挂载的宿主 loader 直接执行
+            HOSTLD=/host-aarch64-libs/ld-linux-aarch64.so.2
+            VCPKG_BIN="$HOSTLD --library-path /host-aarch64-libs $VCPKG_ROOT/vcpkg"
+            if ! $VCPKG_BIN install --triplet arm-linux --x-install-root="$VCPKG_ROOT/installed"; then
               find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
                 echo "$_1:"
                 echo "======"
