@@ -682,18 +682,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # ---------- sciter armv7（qemu 慢编，独立 job：失败不挡 flatpak） ----------
+  # ---------- sciter armv7（arm64 宿主原生交叉编译，对齐上游 riscv64 模式） ----------
   build-rustdesk-linux-sciter-armv7:
-    name: Linux sciter package armv7
+    name: Linux sciter package armv7 (cross)
     runs-on: ubuntu-22.04-arm
-    timeout-minutes: 300
+    timeout-minutes: 240
     env:
       BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
-      RUST_TOOLCHAIN_VERSION: "1.75.0"
-      SCITER_ARMV7_CMAKE_VERSION: "3.29.7"
-      SCITER_NASM_DEBVERSION: "2.15.05-1"
-      VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-      ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836"
+      RUST_VERSION: "1.75"
+      TARGET: armv7-unknown-linux-gnueabihf
+      CODECS_PREFIX: /opt/armhf-codecs
+      LIBVPX_VERSION: "1.15.2"
+      LIBVPX_SHA512: "824fe8719e4115ec359ae0642f5e1cea051d458f09eb8c24d60858cf082f66e411215e23228173ab154044bafbdfbb2d93b589bb726f55b233939b91f928aae0"
+      AOM_COMMIT: "03087864cf4bea6abb0d28f95cf7843511413d8f"
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4
@@ -705,163 +706,161 @@ jobs:
         run: |
           python3 scripts/brand_patch_full.py . "${{ inputs.brand_name || 'ZephDesk' }}"
 
-      - name: Register qemu binfmt (armv7 emulation on arm64 host)
-        run: |
-          # 最新版 binfmt 在 arm64 宿主上拒绝注册 arm/v7（unsupported architecture: v7），用旧版
-          docker run --privileged --rm tonistiigi/binfmt:qemu-v8.1.5 --install arm/v7 || \
-            docker run --privileged --rm tonistiigi/binfmt:qemu-v7.0.0 --install arm/v7
-          test -f /proc/sys/fs/binfmt_misc/qemu-arm || \
-            { echo "::error::armv7 binfmt not registered"; ls /proc/sys/fs/binfmt_misc/; exit 1; }
-
-      - name: Bootstrap vcpkg on host (arm64 native; gcc-8 in 18.04 container cannot build 2026 vcpkg)
-        run: |
-          if [ ! -x "$PWD/.vcpkg-host/vcpkg" ]; then
-            git clone https://github.com/microsoft/vcpkg "$PWD/.vcpkg-host"
-            git -C "$PWD/.vcpkg-host" reset --hard ${{ env.VCPKG_COMMIT_ID }}
-            "$PWD/.vcpkg-host/bootstrap-vcpkg.sh" -disableMetrics
-          fi
-          test -x "$PWD/.vcpkg-host/vcpkg"
-
-      - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
-        name: Build zephdesk sciter binary for armv7
-        id: sciter
-        continue-on-error: true
-        with:
-          arch: armv7
-          distro: ubuntu18.04-rustdesk
-          githubToken: ${{ github.token }}
-          setup: |
-            ls -l "${PWD}"
-          dockerRunArgs: |
-            --volume "${PWD}:/workspace"
-          shell: /bin/bash
-          install: |
-            apt-get update
-            apt-get install -y \
-               build-essential \
-               clang \
-               curl \
-               gcc \
-               git \
-               g++ \
-               libayatana-appindicator3-dev \
-               libasound2-dev \
-               libclang-dev \
-               libdbus-1-dev \
-               libglib2.0-dev \
-               libgstreamer1.0-dev \
-               libgstreamer-plugins-base1.0-dev \
-               libgtk-3-dev \
-               liblzma-dev \
-               libpulse-dev \
-               libva-dev \
-               libxcb-randr0-dev \
-               libxcb-shape0-dev \
-               libxcb-xfixes0-dev \
-               libxdo-dev \
-               libxfixes-dev \
-               ninja-build \
-               pkg-config \
-               python3 \
-               python3.7 \
-               rpm \
-               unzip \
-               wget \
-               xz-utils \
-               zip \
-               libssl-dev
-            apt-get install -y gcc-8 g++-8
-            git clone --depth 1 https://github.com/kitware/cmake -b "v${{ env.SCITER_ARMV7_CMAKE_VERSION }}" /tmp/cmake
-            case ${{ env.SCITER_ARMV7_CMAKE_VERSION }} in
-              3.29.7) CMAKE_COMMIT=928571f3c25637ed7d38fb100b3966ce1e2ab51f ;;
-            esac
-            [ "$(git -C /tmp/cmake rev-parse HEAD)" = "${CMAKE_COMMIT:?no pinned CMake commit for this version}" ] || exit 1
-            pushd /tmp/cmake
-            ./bootstrap --generator='Unix Makefiles' "--prefix=/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf"
-            make -j1 install
-            popd
-            rm -rf /tmp/cmake
-            export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
-            # vcpkg 二进制由宿主步骤 bootstrap（arm64 原生），VCPKG_ROOT 指向挂载的 /workspace/.vcpkg-host
-            pushd /opt
-            wget --output-document rust.tar.gz https://static.rust-lang.org/dist/rust-${{ env.RUST_TOOLCHAIN_VERSION }}-armv7-unknown-linux-gnueabihf.tar.gz
-            RUST_SHA256=bd876a75f72040d96be2fb882770b16b482ac0ab15d7e3ad24e6d25b7c74bcf7
-            echo "${RUST_SHA256:?}  rust.tar.gz" | sha256sum -c - || exit 1
-            tar -zxvf rust.tar.gz > /dev/null && rm rust.tar.gz
-            pushd rust-${{ env.RUST_TOOLCHAIN_VERSION }}-armv7-unknown-linux-gnueabihf
-            ./install.sh
-            popd
-            rm -rf rust-${{ env.RUST_TOOLCHAIN_VERSION }}-armv7-unknown-linux-gnueabihf
-            popd
-            wget --output-document nasm.deb "http://ftp.us.debian.org/debian/pool/main/n/nasm/nasm_${{ env.SCITER_NASM_DEBVERSION }}_armhf.deb"
-            NASM_SHA256=b75ac48595c6029e043f72c32024a1d7c5d18a54b57aca2e61a2114c7019a8a6
-            echo "${NASM_SHA256:?}  nasm.deb" | sha256sum -c - || exit 1
-            dpkg -i nasm.deb
-            rm -f nasm.deb
-          run: |
-            git config --global --add safe.directory "*"
-            update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.7 1
-            export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
-            export VCPKG_FORCE_SYSTEM_BINARIES=1
-            mkdir -p ~/.cargo/
-            echo """
-              [source.crates-io]
-              registry = 'sparse+https://index.crates.io/'
-            """ > ~/.cargo/config
-            export VCPKG_ROOT=/workspace/.vcpkg-host
-            export VCPKG_FORCE_SYSTEM_BINARIES=1
-            export USE_AOM_391=1
-            # arm64 的 vcpkg 二进制：内核就是 arm64，用挂载的宿主 loader 直接执行
-            HOSTLD=/host-aarch64-libs/ld-linux-aarch64.so.2
-            VCPKG_BIN="$HOSTLD --library-path /host-aarch64-libs $VCPKG_ROOT/vcpkg"
-            if ! $VCPKG_BIN install --triplet arm-linux --x-install-root="$VCPKG_ROOT/installed"; then
-              find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
-                echo "$_1:"
-                echo "======"
-                cat "$_1"
-                echo "======"
-                echo ""
-              done
-              exit 1
-            fi
-            python3 ./res/inline-sciter.py
-            export CARGO_INCREMENTAL=0
-            export CARGO_PROFILE_RELEASE_LTO=thin
-            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-            cargo metadata --format-version 1 > /dev/null || true
-            cargo build --locked --features inline,unix-file-copy-paste --release --bins --jobs 1
-            mkdir -p ./Release
-            for b in zephdesk rustdesk; do
-              if [ -f "./target/release/$b" ]; then mv "./target/release/$b" "./Release/zephdesk"; break; fi
-            done
-            [ -f ./Release/zephdesk ] || { echo "::error::no binary produced"; ls -la target/release | head -30; exit 1; }
-            wget -O ./Release/libsciter-gtk.so https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.lnx/arm32/libsciter-gtk.so
-            SCITER_SHA256=e68092ef9182ab42c69f0954de5709ccc9266a2e73af47dc1eeab3a5114fe435
-            echo "${SCITER_SHA256:?}  ./Release/libsciter-gtk.so" | sha256sum -c - || exit 1
-            export DEB_ARCH=armhf
-            python3 ./build.py --package ./Release
-
-      - name: Fix deb permissions and repack (fallback)
-        if: always()
+      - name: Install cross toolchain and armhf libraries
         shell: bash
         run: |
-          set -e
-          sudo chown -R "$(id -u):$(id -g)" flutter/tmpdeb 2>/dev/null || true
+          set -euo pipefail
+          sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64 arm64 armhf/' /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true
+          sudo tee /etc/apt/sources.list.d/ports-armhf.sources > /dev/null <<'EOF'
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: jammy jammy-updates jammy-security
+          Components: main restricted universe multiverse
+          Architectures: armhf
+          EOF
+          sudo dpkg --add-architecture armhf
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf clang libclang-dev lld \
+            cmake ninja-build meson pkg-config make libssl-dev libsodium-dev \
+            libc6-dev:armhf libgtk-3-dev:armhf libxcb-randr0-dev:armhf \
+            libxcb-shape0-dev:armhf libxcb-xfixes0-dev:armhf libxdo-dev:armhf \
+            libxfixes-dev:armhf libasound2-dev:armhf libpulse-dev:armhf \
+            libayatana-appindicator3-dev:armhf libssl-dev:armhf \
+            libopus-dev:armhf libyuv-dev:armhf libsodium-dev:armhf \
+            liblzma-dev libdrm-dev:armhf libseccomp-dev:armhf libcap-dev:armhf
+          # libyuv-dev 可能不带 pkg-config 文件
+          if [ ! -f /usr/lib/arm-linux-gnueabihf/pkgconfig/libyuv.pc ]; then
+            sudo tee /usr/lib/arm-linux-gnueabihf/pkgconfig/libyuv.pc > /dev/null <<'EOF'
+          prefix=/usr
+          libdir=${prefix}/lib/arm-linux-gnueabihf
+          includedir=${prefix}/include
+          Name: libyuv
+          Description: YUV conversion and scaling
+          Version: 0.0
+          Libs: -L${libdir} -lyuv
+          Cflags: -I${includedir}
+          EOF
+          fi
+          dpkg -l | grep ':armhf' | wc -l
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ env.TARGET }}
+
+      - name: Save Rust toolchain version
+        run: |
+          echo "RUST_TOOLCHAIN_VERSION=$(cargo --version | awk '{print $2}')" >> $GITHUB_ENV
+
+      - name: Build static libvpx and libaom (armhf cross)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo mkdir -p "$CODECS_PREFIX" && sudo chown "$(id -u):$(id -g)" "$CODECS_PREFIX"
+          mkdir -p /tmp/codecs && cd /tmp/codecs
+          curl -fsSL -o libvpx.tar.gz "https://github.com/webmproject/libvpx/archive/v${LIBVPX_VERSION}.tar.gz"
+          echo "$LIBVPX_SHA512  libvpx.tar.gz" | sha512sum -c -
+          mkdir libvpx && tar -xzf libvpx.tar.gz -C libvpx --strip-components=1
+          mkdir vpx-build && pushd vpx-build
+          CROSS=arm-linux-gnueabihf- ../libvpx/configure --target=generic-gnu --prefix="$CODECS_PREFIX" \
+            --enable-static --disable-shared --enable-pic --disable-examples --disable-tools \
+            --disable-docs --disable-unit-tests
+          make -j"$(nproc)" && make install
+          popd
+          mkdir aom && pushd aom
+          git init -q && git remote add origin https://aomedia.googlesource.com/aom
+          git fetch -q --depth 1 origin "$AOM_COMMIT" && git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$AOM_COMMIT"
+          popd
+          cmake -S aom -B aom-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
+            -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++ \
+            -DCMAKE_INSTALL_PREFIX="$CODECS_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DAOM_TARGET_CPU=generic \
+            -DENABLE_DOCS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_TESTDATA=OFF -DENABLE_TESTS=OFF \
+            -DENABLE_TOOLS=OFF
+          cmake --build aom-build && cmake --install aom-build
+          ls -l "$CODECS_PREFIX/lib/pkgconfig"
+          rm -rf /tmp/codecs
+
+      - name: Build libdrmtap (armhf cross, meson)
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r repo sha < <(python3 - <<'PY'
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("b", "build.py")
+          b = importlib.util.module_from_spec(spec)
+          sys.argv = ["build.py"]
+          spec.loader.exec_module(b)
+          print(b.LIBDRMTAP_REPO_PINNED, b.LIBDRMTAP_SHA_PINNED)
+          PY
+          )
+          mkdir -p third_party/libdrmtap && cd third_party/libdrmtap
+          git init -q && git remote add origin "$repo"
+          git fetch -q --depth 1 origin "$sha" && git checkout -q FETCH_HEAD
+          cat > armhf.cross <<'EOF'
+          [binaries]
+          c = 'arm-linux-gnueabihf-gcc'
+          cpp = 'arm-linux-gnueabihf-g++'
+          ar = 'arm-linux-gnueabihf-ar'
+          strip = 'arm-linux-gnueabihf-strip'
+          pkg-config = 'pkg-config'
+          [properties]
+          pkg_config_libdir = '/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig'
+          [host_machine]
+          system = 'linux'
+          cpu_family = 'arm'
+          cpu = 'armv7hl'
+          endian = 'little'
+          EOF
+          meson setup build-pkg --buildtype=release -Dhelper=disabled --cross-file armhf.cross
+          meson compile -C build-pkg drmtap:shared_library
+          mkdir -p "$PWD/prebuilt" && cp -a build-pkg/src/*.so* "$PWD/prebuilt/" 2>/dev/null || true
+          ls -la "$PWD/prebuilt" || true
+          echo "DRMTAP_PREBUILT_DIR=$PWD/prebuilt" >> "$GITHUB_ENV"
+
+      - name: Build sciter binary (armhf cross)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ./res/inline-sciter.py
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+          export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc
+          export CXX_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-g++
+          export AR_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-ar
+          export PKG_CONFIG_ALLOW_CROSS=1
+          export PKG_CONFIG_LIBDIR=$CODECS_PREFIX/lib/pkgconfig:/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig
+          export SODIUM_USE_PKG_CONFIG=1
+          export BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_gnueabihf="--target=arm-linux-gnueabihf -I/usr/include/arm-linux-gnueabihf"
+          # 32 位目标：thin LTO 保住地址空间
+          export CARGO_PROFILE_RELEASE_LTO=thin
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          cargo metadata --format-version 1 > /dev/null || true
+          cargo build --locked --features inline,unix-file-copy-paste,linux-pkg-config --release --bins --target "$TARGET"
+          mkdir -p ./Release
+          for b in zephdesk rustdesk; do
+            if [ -f "./target/$TARGET/release/$b" ]; then mv "./target/$TARGET/release/$b" "./Release/zephdesk"; break; fi
+          done
+          [ -f ./Release/zephdesk ] || { echo "::error::no binary produced"; ls -la "target/$TARGET/release" | head -30; exit 1; }
+          file ./Release/zephdesk | grep -q 'ARM' || { echo "::error::binary is not ARM"; exit 1; }
+          wget -O ./Release/libsciter-gtk.so https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.lnx/arm32/libsciter-gtk.so
+          SCITER_SHA256=e68092ef9182ab42c69f0954de5709ccc9266a2e73af47dc1eeab3a5114fe435
+          echo "${SCITER_SHA256:?}  ./Release/libsciter-gtk.so" | sha256sum -c - || exit 1
+
+      - name: Package deb
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEB_ARCH=armhf
+          python3 ./build.py --package ./Release
           shopt -s nullglob
           debs=(zephdesk-*.deb)
-          if [ "${#debs[@]}" -eq 0 ]; then
-            if [ -d flutter/tmpdeb/DEBIAN ]; then
-              echo "[fallback] repack tmpdeb with fixed perms"
-              chmod 755 flutter/tmpdeb/DEBIAN/* || true
-              VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
-              ( cd flutter && dpkg-deb -b tmpdeb ../zephdesk-${VER}.deb )
-            else
-              echo "::error::no deb and no tmpdeb to repack (build likely failed)"
-              exit 1
-            fi
-          fi
-          shopt -u nullglob
-          ls -1 zephdesk-*.deb || { echo "::error::still no deb"; exit 1; }
+          [ "${#debs[@]}" -ge 1 ] || { echo "::error::no deb produced"; exit 1; }
+          dpkg-deb -f "${debs[0]}" Architecture | grep -q armhf
 
       - name: Rename sciter deb
         shell: bash
