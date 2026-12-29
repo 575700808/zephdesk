@@ -736,6 +736,7 @@ jobs:
             libxfixes-dev:armhf libasound2-dev:armhf libpulse-dev:armhf \
             libayatana-appindicator3-dev:armhf libssl-dev:armhf \
             libopus-dev:armhf libyuv-dev:armhf libsodium-dev:armhf \
+            libunwind-dev:armhf \
             libgstreamer1.0-dev:armhf libgstreamer-plugins-base1.0-dev:armhf \
             libegl-dev:armhf libgles-dev:armhf \
             liblzma-dev libdrm-dev:armhf libseccomp-dev:armhf libcap-dev:armhf
