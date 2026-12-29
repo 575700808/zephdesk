@@ -426,6 +426,14 @@ jobs:
           sudo chown "$(id -u):$(id -g)" "out/${SLUG}-${VER}-${{ matrix.arch }}.pkg.tar.zst" 2>/dev/null || true
           ls -la out/
 
+      - name: Upload deb (for flatpak)
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-deb-${{ matrix.arch }}-${{ github.run_number }}
+          path: zephdesk-*.deb
+          if-no-files-found: error
+          retention-days: 14
+
       - name: List artifacts
         run: ls -la out/
 
@@ -434,4 +442,292 @@ jobs:
         with:
           name: zephdesk-linux-${{ matrix.arch }}-${{ github.run_number }}
           path: out/*
+          retention-days: 14
+
+  # ---------- sciter 版（旧 UI，无 Flutter）：x86_64 + armv7 ----------
+  build-rustdesk-linux-sciter:
+    name: Linux sciter packages ${{ matrix.job.arch }}
+    runs-on: ${{ matrix.job.on }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - {
+              arch: x86_64,
+              target: x86_64-unknown-linux-gnu,
+              on: ubuntu-22.04,
+              distro: ubuntu18.04,
+              deb_arch: amd64,
+              sciter_arch: x64,
+              vcpkg_triplet: x64-linux,
+              extra_features: ",hwcodec,unix-file-copy-paste",
+            }
+          - {
+              arch: armv7,
+              target: armv7-unknown-linux-gnueabihf,
+              on: ubuntu-22.04-arm,
+              distro: ubuntu18.04-rustdesk,
+              deb_arch: armhf,
+              sciter_arch: arm32,
+              vcpkg_triplet: arm-linux,
+              extra_features: ",unix-file-copy-paste",
+            }
+    env:
+      BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+      RUST_TOOLCHAIN_VERSION: "1.75.0"
+      SCITER_ARMV7_CMAKE_VERSION: "3.29.7"
+      SCITER_NASM_DEBVERSION: "2.15.05-1"
+      VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+      ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836"
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply ZephDesk brand patch
+        run: |
+          python3 scripts/brand_patch_full.py . "${{ inputs.brand_name || 'ZephDesk' }}"
+
+      - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
+        name: Build zephdesk sciter binary for ${{ matrix.job.arch }}
+        id: sciter
+        with:
+          arch: ${{ matrix.job.arch }}
+          distro: ${{ matrix.job.distro }}
+          githubToken: ${{ github.token }}
+          setup: |
+            ls -l "${PWD}"
+          dockerRunArgs: |
+            --volume "${PWD}:/workspace"
+          shell: /bin/bash
+          install: |
+            apt-get update
+            apt-get install -y \
+               build-essential \
+               clang \
+               curl \
+               gcc \
+               git \
+               g++ \
+               libayatana-appindicator3-dev \
+               libasound2-dev \
+               libclang-dev \
+               libdbus-1-dev \
+               libglib2.0-dev \
+               libgstreamer1.0-dev \
+               libgstreamer-plugins-base1.0-dev \
+               libgtk-3-dev \
+               liblzma-dev \
+               libpulse-dev \
+               libva-dev \
+               libxcb-randr0-dev \
+               libxcb-shape0-dev \
+               libxcb-xfixes0-dev \
+               libxdo-dev \
+               libxfixes-dev \
+               ninja-build \
+               pkg-config \
+               python3 \
+               python3.7 \
+               rpm \
+               unzip \
+               wget \
+               xz-utils \
+               zip \
+               libssl-dev
+            # arm-linux 需要源码编译 CMake / vcpkg（没有预编译包）
+            if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
+              apt-get install -y gcc-8 g++-8
+              git clone --depth 1 https://github.com/kitware/cmake -b "${{ env.SCITER_ARMV7_CMAKE_VERSION }}" /tmp/cmake
+              case ${{ env.SCITER_ARMV7_CMAKE_VERSION }} in
+                3.29.7) CMAKE_COMMIT=928571f3c25637ed7d38fb100b3966ce1e2ab51f ;;
+              esac
+              [ "$(git -C /tmp/cmake rev-parse HEAD)" = "${CMAKE_COMMIT:?no pinned CMake commit for this version}" ] || exit 1
+              pushd /tmp/cmake
+              ./bootstrap --generator='Unix Makefiles' "--prefix=/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf"
+              make -j1 install
+              popd
+              rm -rf /tmp/cmake
+              export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
+            fi
+            # bootstrap vcpkg
+            export VCPKG_ROOT=/opt/artifacts/vcpkg
+            mkdir -p /opt/artifacts
+            pushd /opt/artifacts
+            rm -rf vcpkg
+            git clone https://github.com/microsoft/vcpkg
+            pushd vcpkg
+            if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
+              git reset --hard ${{ env.ARMV7_VCPKG_COMMIT_ID }}
+              CC=/usr/bin/gcc-8 CXX=/usr/bin/g++-8 sh bootstrap-vcpkg.sh -disableMetrics
+            else
+              git reset --hard ${{ env.VCPKG_COMMIT_ID }}
+              sh bootstrap-vcpkg.sh -disableMetrics
+            fi
+            popd
+            popd
+            # rust 1.75（不用 rustup，qemu 下内存会爆）
+            pushd /opt
+            wget --output-document rust.tar.gz https://static.rust-lang.org/dist/rust-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ matrix.job.target }}.tar.gz
+            case rust-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ matrix.job.target }} in
+              rust-1.75.0-x86_64-unknown-linux-gnu) RUST_SHA256=473978b6f8ff216389f9e89315211c6b683cf95a966196e7914b46e8cf0d74f6 ;;
+              rust-1.75.0-armv7-unknown-linux-gnueabihf) RUST_SHA256=bd876a75f72040d96be2fb882770b16b482ac0ab15d7e3ad24e6d25b7c74bcf7 ;;
+            esac
+            echo "${RUST_SHA256:?no pinned SHA-256 for this Rust tarball}  rust.tar.gz" | sha256sum -c - || exit 1
+            tar -zxvf rust.tar.gz > /dev/null && rm rust.tar.gz
+            pushd rust-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ matrix.job.target }}
+            ./install.sh
+            popd
+            rm -rf rust-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ matrix.job.target }}
+            popd
+            # 新版 nasm（aom 需要）
+            wget --output-document nasm.deb "http://ftp.us.debian.org/debian/pool/main/n/nasm/nasm_${{ env.SCITER_NASM_DEBVERSION }}_${{ matrix.job.deb_arch }}.deb"
+            case nasm_${{ env.SCITER_NASM_DEBVERSION }}_${{ matrix.job.deb_arch }} in
+              nasm_2.15.05-1_amd64) NASM_SHA256=c860caec653b865d5b83359452d97b11f1b3ba5b18b07cac554cf72550b3bfc9 ;;
+              nasm_2.15.05-1_armhf) NASM_SHA256=b75ac48595c6029e043f72c32024a1d7c5d18a54b57aca2e61a2114c7019a8a6 ;;
+            esac
+            echo "${NASM_SHA256:?no pinned SHA-256 for this nasm package}  nasm.deb" | sha256sum -c - || exit 1
+            dpkg -i nasm.deb
+            rm -f nasm.deb
+          run: |
+            git config --global --add safe.directory "*"
+            update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.7 1
+            if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
+              export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
+              export VCPKG_FORCE_SYSTEM_BINARIES=1
+            fi
+            mkdir -p ~/.cargo/
+            echo """
+              [source.crates-io]
+              registry = 'sparse+https://index.crates.io/'
+            """ > ~/.cargo/config
+            export VCPKG_ROOT=/opt/artifacts/vcpkg
+            export USE_AOM_391=1
+            if ! $VCPKG_ROOT/vcpkg install --triplet ${{ matrix.job.vcpkg_triplet }} --x-install-root="$VCPKG_ROOT/installed"; then
+              find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+                echo "$_1:"
+                echo "======"
+                cat "$_1"
+                echo "======"
+                echo ""
+              done
+              exit 1
+            fi
+            head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg_triplet }}-rel-out.log" || true
+            python3 ./res/inline-sciter.py
+            export CARGO_INCREMENTAL=0
+            # armv7 是 32 位链接，fat LTO 会把 32 位地址空间打爆；thin LTO 保命
+            if [ "${{ matrix.job.arch }}" = "armv7" ]; then
+              export CARGO_PROFILE_RELEASE_LTO=thin
+              export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            fi
+            # brand patch 把 Cargo.toml 的 name 改成 zephdesk，Cargo.lock 还是 rustdesk —— 先同步锁文件
+            cargo metadata --format-version 1 > /dev/null || true
+            cargo build --locked --features inline${{ matrix.job.extra_features }} --release --bins --jobs 1
+            mkdir -p ./Release
+            for b in zephdesk rustdesk; do
+              if [ -f "./target/release/$b" ]; then mv "./target/release/$b" "./Release/zephdesk"; break; fi
+            done
+            [ -f ./Release/zephdesk ] || { echo "::error::no binary produced"; ls -la target/release | head -30; exit 1; }
+            wget -O ./Release/libsciter-gtk.so https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.lnx/${{ matrix.job.sciter_arch }}/libsciter-gtk.so
+            case ${{ matrix.job.sciter_arch }} in
+              x64) SCITER_SHA256=a1682fbf55e004f1862d6ace31b5220121d20906bdbf308d0a9237b451e4db86 ;;
+              arm32) SCITER_SHA256=e68092ef9182ab42c69f0954de5709ccc9266a2e73af47dc1eeab3a5114fe435 ;;
+            esac
+            echo "${SCITER_SHA256:?no pinned SHA-256 for this sciter_arch}  ./Release/libsciter-gtk.so" | sha256sum -c - || exit 1
+            export DEB_ARCH=${{ matrix.job.deb_arch }}
+            python3 ./build.py --package ./Release
+
+      - name: Rename sciter deb
+        shell: bash
+        run: |
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          shopt -s nullglob
+          debs=(zephdesk-${VER}.deb)
+          [ "${#debs[@]}" -eq 1 ] || { echo "::error::expected one deb, found: ${debs[*]:-none}"; ls -la *.deb 2>/dev/null || true; exit 1; }
+          cp -f "${debs[0]}" "zephdesk-${VER}-${{ matrix.job.arch }}-sciter.deb"
+          ls -la zephdesk-*sciter.deb
+
+      - name: Upload sciter deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-sciter-${{ matrix.job.arch }}-${{ github.run_number }}
+          path: zephdesk-*-*-sciter.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------- Flatpak ×3（deb / deb-aarch64 / sciter） ----------
+  build-flatpak:
+    name: Flatpak ${{ matrix.job.arch }}${{ matrix.job.suffix }}
+    needs: [build-linux, build-rustdesk-linux-sciter]
+    runs-on: ${{ matrix.job.on }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - { arch: x86_64, on: ubuntu-22.04, suffix: "", kind: deb }
+          - { arch: x86_64, on: ubuntu-22.04, suffix: "-sciter", kind: sciter }
+          - { arch: aarch64, on: ubuntu-22.04-arm, suffix: "", kind: deb }
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Download flutter deb
+        if: matrix.job.kind == 'deb'
+        uses: actions/download-artifact@v4
+        with:
+          name: zephdesk-deb-${{ matrix.job.arch }}-${{ github.run_number }}
+          path: .
+
+      - name: Download sciter deb
+        if: matrix.job.kind == 'sciter'
+        uses: actions/download-artifact@v4
+        with:
+          name: zephdesk-sciter-${{ matrix.job.arch }}-${{ github.run_number }}
+          path: .
+
+      - name: Stage deb for flatpak
+        run: |
+          DEB=$(ls zephdesk-*.deb | head -1)
+          cp -f "$DEB" flatpak/zephdesk.deb
+          ls -la flatpak/
+
+      - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
+        name: Build zephdesk flatpak for ${{ matrix.job.arch }}${{ matrix.job.suffix }}
+        with:
+          arch: ${{ matrix.job.arch }}
+          distro: ubuntu22.04
+          githubToken: ${{ github.token }}
+          setup: |
+            ls -l "${PWD}"
+          dockerRunArgs: |
+            --volume "${PWD}:/workspace"
+          shell: /bin/bash
+          install: |
+            apt-get update -y
+            apt-get install -y git flatpak flatpak-builder
+          run: |
+            git config --global --add safe.directory "*"
+            pushd /workspace
+            flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            pushd flatpak
+            git clone https://github.com/flathub/shared-modules.git
+            git -C shared-modules checkout 34add58f536223b780a3c9f077980cdaa51fc81f || exit 1
+            VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' ../Cargo.toml)
+            flatpak-builder --user --install-deps-from=flathub -y --force-clean --repo=repo ./build ./rustdesk.json
+            flatpak build-bundle ./repo "zephdesk-${VER}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.flatpak" com.rustdesk.RustDesk
+
+      - name: Upload flatpak
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-flatpak-${{ matrix.job.arch }}${{ matrix.job.suffix }}-${{ github.run_number }}
+          path: flatpak/zephdesk-*.flatpak
+          if-no-files-found: error
           retention-days: 14
