@@ -561,8 +561,14 @@ jobs:
             git clone https://github.com/microsoft/vcpkg
             pushd vcpkg
             if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
-              # 不 pin 旧 commit：旧 versiondb 解不了当前 manifest 的端口版本（no version database entry）
+              # 两个坑都不能踩：太老的 vcpkg versiondb 解不了 manifest（no version database entry）；
+              # 太新的在 armhf 上 bootstrap 产不出二进制（vcpkg: No such file or directory）。
+              # 用 x64 sciter 已验证过的同一个 commit；bootstrap 强制走系统 cmake（PATH 里已有刚编好的 3.29.7）
+              git reset --hard ${{ env.VCPKG_COMMIT_ID }}
+              export PATH="/opt/cmake-${{ env.SCITER_ARMV7_CMAKE_VERSION }}-linux-armhf/bin:$PATH"
+              export VCPKG_FORCE_SYSTEM_BINARIES=1
               CC=/usr/bin/gcc-8 CXX=/usr/bin/g++-8 sh bootstrap-vcpkg.sh -disableMetrics
+              test -x /opt/artifacts/vcpkg/vcpkg || { echo "::error::vcpkg bootstrap did not produce binary"; exit 1; }
             else
               git reset --hard ${{ env.VCPKG_COMMIT_ID }}
               sh bootstrap-vcpkg.sh -disableMetrics
