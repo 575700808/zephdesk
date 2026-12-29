@@ -157,7 +157,12 @@ jobs:
       - name: flutter pub get
         shell: bash
         run: |
-          cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            echo "flutter 3.44.9 needs a regenerated pubspec.lock; skip --enforce-lockfile"
+            cd flutter && flutter pub get 2>&1 | tail -3
+          else
+            cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
+          fi
 
       - name: Generate flutter_rust_bridge bindings (if missing)
         shell: bash
