@@ -306,15 +306,22 @@ jobs:
         run: |
           if [ ! -f src/bridge_generated.rs ] || [ ! -f flutter/lib/generated_bridge.dart ]; then
             export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$PATH
+            cp -f flutter/pubspec.yaml /tmp/pubspec.yaml.bak
+            cp -f flutter/pubspec.lock /tmp/pubspec.lock.bak || true
             python3 - <<'PYEOF'
           p = 'flutter/pubspec.yaml'
           s = open(p).read()
           open(p, 'w').write(s.replace('extended_text: 14.0.0', 'extended_text: 13.0.0'))
           PYEOF
+            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff 2>/dev/null || true
             (cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -2 || flutter pub get 2>&1 | tail -2)
             flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
               --dart-output ./flutter/lib/generated_bridge.dart \
               --c-output ./flutter/macos/Runner/bridge_generated.h 2>&1 | tail -5
+            # 恢复 pubspec（3.24.5 原版），否则 extended_text 13 与 3.24.5 不兼容
+            cp -f /tmp/pubspec.yaml.bak flutter/pubspec.yaml
+            cp -f /tmp/pubspec.lock.bak flutter/pubspec.lock || true
+            rm -rf flutter/.dart_tool
           else
             echo "bridge files already present; skip"
           fi
