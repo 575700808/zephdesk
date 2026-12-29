@@ -162,7 +162,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
       - name: Cache flutter_rust_bridge_codegen + flutter toolchains
@@ -171,7 +171,7 @@ jobs:
           path: |
             /opt/flutter
             /opt/flutter322
-          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_OLD_VERSION }}
+          key: flutter-${{ runner.os }}-${{ matrix.arch }}-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_OLD_VERSION }}
 
       - name: Install Flutter ${{ env.FLUTTER_VERSION }}
         run: |
@@ -197,7 +197,9 @@ jobs:
             cd /opt/flutter-elinux
             sudo git reset --hard ac5e8387cdeadece7ed747d99da24d02adb354a6 || true
             sudo chown -R $(whoami) /opt/flutter-elinux
-            sudo -E env "PATH=$PATH" /opt/flutter-elinux/bin/flutter-elinux doctor -v || true
+            mkdir -p /opt/flutter-elinux/flutter/bin/cache/downloads
+            chmod -R u+w /opt/flutter-elinux
+            /opt/flutter-elinux/bin/flutter-elinux doctor -v || true
             /opt/flutter-elinux/bin/flutter-elinux precache --linux || true
           fi
           cp -R /opt/flutter/bin/cache/artifacts/engine/linux-x64/shader_lib \
@@ -233,9 +235,9 @@ jobs:
           path: |
             /opt/vcpkg
             ~/.cache/vcpkg
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg.lock') }}
+          key: vcpkg-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg.lock') }}
           restore-keys: |
-            vcpkg-${{ runner.os }}-
+            vcpkg-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Setup vcpkg
         run: |
