@@ -736,6 +736,8 @@ jobs:
             libxfixes-dev:armhf libasound2-dev:armhf libpulse-dev:armhf \
             libayatana-appindicator3-dev:armhf libssl-dev:armhf \
             libopus-dev:armhf libyuv-dev:armhf libsodium-dev:armhf \
+            libgstreamer1.0-dev:armhf libgstreamer-plugins-base1.0-dev:armhf \
+            libegl-dev:armhf libgles-dev:armhf \
             liblzma-dev libdrm-dev:armhf libseccomp-dev:armhf libcap-dev:armhf
           # libyuv-dev 可能不带 pkg-config 文件
           if [ ! -f /usr/lib/arm-linux-gnueabihf/pkgconfig/libyuv.pc ]; then
