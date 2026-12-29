@@ -302,10 +302,20 @@ jobs:
           cargo install --locked flutter_rust_bridge_codegen@1.80.1 || cargo install --locked flutter_rust_bridge_codegen
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
 
+      - name: Install Flutter 3.22.3 (bridge codegen only)
+        run: |
+          cd /opt
+          sudo curl -sSL -o flutter_old.tar.xz \
+            https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.22.3-stable.tar.xz
+          sudo mkdir -p /opt/flutter322
+          sudo tar xf flutter_old.tar.xz -C /opt/flutter322 --strip-components=1
+          sudo chown -R $(whoami) /opt/flutter322
+
       - name: Generate flutter_rust_bridge bindings (if missing)
         run: |
           if [ ! -f src/bridge_generated.rs ] || [ ! -f flutter/lib/generated_bridge.dart ]; then
-            export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$PATH
+            export PATH=/opt/flutter322/bin:$HOME/.cargo/bin:$PATH
+            git config --global --add safe.directory /opt/flutter322
             cp -f flutter/pubspec.yaml /tmp/pubspec.yaml.bak
             cp -f flutter/pubspec.lock /tmp/pubspec.lock.bak || true
             python3 - <<'PYEOF'
