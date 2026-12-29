@@ -707,8 +707,11 @@ jobs:
 
       - name: Register qemu binfmt (armv7 emulation on arm64 host)
         run: |
-          docker run --privileged --rm tonistiigi/binfmt --install arm/v7
-          ls /proc/sys/fs/binfmt_misc/ | grep -i arm || true
+          # 最新版 binfmt 在 arm64 宿主上拒绝注册 arm/v7（unsupported architecture: v7），用旧版
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v8.1.5 --install arm/v7 || \
+            docker run --privileged --rm tonistiigi/binfmt:qemu-v7.0.0 --install arm/v7
+          test -f /proc/sys/fs/binfmt_misc/qemu-arm || \
+            { echo "::error::armv7 binfmt not registered"; ls /proc/sys/fs/binfmt_misc/; exit 1; }
 
       - name: Bootstrap vcpkg on host (arm64 native; gcc-8 in 18.04 container cannot build 2026 vcpkg)
         run: |
