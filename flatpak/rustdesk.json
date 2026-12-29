@@ -3,16 +3,22 @@
   "runtime": "org.freedesktop.Platform",
   "runtime-version": "24.08",
   "sdk": "org.freedesktop.Sdk",
-  "command": "rustdesk",
-  "cleanup": ["/include", "/lib/pkgconfig", "/share/gtk-doc"],
-  "rename-desktop-file": "rustdesk.desktop",
-  "rename-icon": "rustdesk",
+  "command": "zephdesk",
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/gtk-doc"
+  ],
+  "rename-desktop-file": "zephdesk.desktop",
+  "rename-icon": "zephdesk",
   "modules": [
     "shared-modules/libappindicator/libappindicator-gtk3-12.10.json",
     {
       "name": "xdotool",
       "no-autogen": true,
-      "make-install-args": ["PREFIX=${FLATPAK_DEST}"],
+      "make-install-args": [
+        "PREFIX=${FLATPAK_DEST}"
+      ],
       "sources": [
         {
           "type": "archive",
@@ -25,14 +31,14 @@
       "name": "rustdesk",
       "buildsystem": "simple",
       "build-commands": [
-        "bsdtar -Oxf rustdesk.deb data.tar.xz | bsdtar -xf -",
+        "bsdtar -Oxf zephdesk.deb data.tar.xz | bsdtar -xf -",
         "cp -r usr/* /app/",
-        "mkdir -p /app/bin && ln -s /app/share/rustdesk/rustdesk /app/bin/rustdesk"
+        "BIN=$(find /app/share /app/bin -maxdepth 3 -type f \\( -name zephdesk -o -name rustdesk \\) | head -1); mkdir -p /app/bin && ln -s \"$BIN\" /app/bin/zephdesk"
       ],
       "sources": [
         {
           "type": "file",
-          "path": "rustdesk.deb"
+          "path": "zephdesk.deb"
         },
         {
           "type": "file",
