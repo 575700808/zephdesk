@@ -341,9 +341,14 @@ jobs:
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             sed -i "s/linux\/x64/linux\/arm64/g" ./res/rpm-flutter-suse.spec
           fi
+          # 先记录目录里已有的 rpm（alien 产的那个也在里面），跑完取新增的那个
+          ls -1 ~/rpmbuild/RPMS/${{ matrix.arch }}/ > /tmp/rpm-before.txt 2>/dev/null || true
           HBB=`pwd` rpmbuild ./res/rpm-flutter-suse.spec -bb 2>&1 | tail -5
-          RPM=$(ls -1 ~/rpmbuild/RPMS/${{ matrix.arch }}/*.rpm 2>/dev/null | head -1)
-          [ -n "$RPM" ] || { echo "::error::no suse rpm produced"; exit 1; }
+          ls -1 ~/rpmbuild/RPMS/${{ matrix.arch }}/ > /tmp/rpm-after.txt 2>/dev/null || true
+          RPM=$(comm -13 <(sort /tmp/rpm-before.txt) <(sort /tmp/rpm-after.txt) | head -1)
+          [ -z "$RPM" ] && RPM=$(ls -1t ~/rpmbuild/RPMS/${{ matrix.arch }}/*.rpm 2>/dev/null | head -1)
+          case "$RPM" in /*) ;; *) RPM="$HOME/rpmbuild/RPMS/${{ matrix.arch }}/$RPM" ;; esac
+          [ -f "$RPM" ] || { echo "::error::no suse rpm produced"; exit 1; }
           cp -f "$RPM" "out/${SLUG}-${VER}-suse.rpm"
           echo "suse rpm: out/${SLUG}-${VER}-suse.rpm"
 
