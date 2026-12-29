@@ -561,7 +561,7 @@ jobs:
             git clone https://github.com/microsoft/vcpkg
             pushd vcpkg
             if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
-              git reset --hard ${{ env.ARMV7_VCPKG_COMMIT_ID }}
+              # 不 pin 旧 commit：旧 versiondb 解不了当前 manifest 的端口版本（no version database entry）
               CC=/usr/bin/gcc-8 CXX=/usr/bin/g++-8 sh bootstrap-vcpkg.sh -disableMetrics
             else
               git reset --hard ${{ env.VCPKG_COMMIT_ID }}
@@ -640,6 +640,21 @@ jobs:
             echo "${SCITER_SHA256:?no pinned SHA-256 for this sciter_arch}  ./Release/libsciter-gtk.so" | sha256sum -c - || exit 1
             export DEB_ARCH=${{ matrix.job.deb_arch }}
             python3 ./build.py --package ./Release
+
+      - name: Fix deb permissions and repack (fallback)
+        shell: bash
+        run: |
+          set -e
+          # 容器里 build.py 的 dpkg-deb 常因 DEBIAN 脚本权限 644 失败（tmpdeb 残留在 flutter/）
+          sudo chown -R "$(id -u):$(id -g)" flutter/tmpdeb 2>/dev/null || true
+          if [ ! -s zephdesk-*.deb ] 2>/dev/null || [ -z "$(ls zephdesk-*.deb 2>/dev/null)" ]; then
+            if [ -d flutter/tmpdeb/DEBIAN ]; then
+              echo "[fallback] repack tmpdeb with fixed perms"
+              chmod 755 flutter/tmpdeb/DEBIAN/* || true
+              ( cd flutter && dpkg-deb -b tmpdeb ../zephdesk-$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' ../Cargo.toml).deb )
+            fi
+          fi
+          ls -1 zephdesk-*.deb || { echo "::error::still no deb"; exit 1; }
 
       - name: Rename sciter deb
         shell: bash
