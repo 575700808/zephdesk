@@ -13,9 +13,25 @@ permissions:
 
 jobs:
   build-windows:
-    name: Windows x64 (install.exe / msi / zip)
-    runs-on: windows-2022
+    name: Windows ${{ matrix.arch }} (install.exe / msi / zip)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-2022
+            triplet: x64-windows-static
+            flutter_arch: x64
+            msi_platform: x64
+            rel_dir: x64
+          - arch: arm64
+            os: windows-11-arm
+            triplet: arm64-windows-static
+            flutter_arch: arm64
+            msi_platform: arm64
+            rel_dir: arm64
 
     env:
       BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
@@ -23,7 +39,8 @@ jobs:
       FLUTTER_OLD_VERSION: "3.22.3"
       RUST_VERSION: "1.75"
       LLVM_VERSION: "15.0.6"
-      VCPKG_TRIPLET: "x64-windows-static"
+      VCPKG_TRIPLET: ${{ matrix.triplet }}
+      ZD_ARCH: ${{ matrix.arch }}
 
     steps:
       - name: Checkout
@@ -57,15 +74,15 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: windows-cargo-${{ runner.os }}-
+          key: windows-cargo-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: windows-cargo-${{ matrix.arch }}-
 
       - name: Install Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+          architecture: ${{ matrix.flutter_arch }}
 
       - name: Install flutter_rust_bridge_codegen
         shell: bash
@@ -148,9 +165,9 @@ jobs:
         run: |
           SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
-          REL=flutter/build/windows/x64/runner/Release
+          REL=flutter/build/windows/${{ matrix.rel_dir }}/runner/Release
           ls -la $REL | head -20
-          python3 -c "import os,zipfile,sys; rel,out=sys.argv[1],sys.argv[2]; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), rel)) for r,_,fs in os.walk(rel) for f in fs]; z.close()" "$REL" "out/${SLUG}-windows-x64.zip"
+          python3 -c "import os,zipfile,sys; rel,out=sys.argv[1],sys.argv[2]; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), rel)) for r,_,fs in os.walk(rel) for f in fs]; z.close()" "$REL" "out/${SLUG}-windows-${{ matrix.arch }}.zip"
           ls -la out/
 
       - name: Build MSI
@@ -159,14 +176,14 @@ jobs:
         run: |
           SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
-          REL=$(pwd)/flutter/build/windows/x64/runner/Release
+          REL=$(pwd)/flutter/build/windows/${{ matrix.rel_dir }}/runner/Release
           cd res/msi
           python preprocess.py -d "$REL" -v "$VER" --app-name "$SLUG" --manufacturer Zeph 2>&1 | tail -5
           nuget restore msi.sln 2>&1 | tail -3
           MSBUILD=$(vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild/**/Bin/MSBuild.exe | head -1)
           echo "msbuild: $MSBUILD"
           # 用 -p:（连字符）避免 Git Bash 的 MSYS path conversion 把 /p: 改成 p:
-          MSYS_NO_PATHCONV=1 "$MSBUILD" msi.sln -p:Configuration=Release -p:Platform=x64 -v:m 2>&1 | tail -20
+          MSYS_NO_PATHCONV=1 "$MSBUILD" msi.sln -p:Configuration=Release -p:Platform=${{ matrix.msi_platform }} -v:m 2>&1 | tail -20
           MSI=$(ls Package/bin/*/Release/en-us/Package.msi | head -1)
           cp -f "$MSI" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.msi"
           ls -la "$GITHUB_WORKSPACE/out/"
@@ -178,6 +195,6 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: zephdesk-windows-${{ github.run_number }}
+          name: zephdesk-windows-${{ matrix.arch }}-${{ github.run_number }}
           path: out/*
           retention-days: 14
