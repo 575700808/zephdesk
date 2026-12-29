@@ -17,9 +17,23 @@ permissions:
 
 jobs:
   build-linux:
-    name: Linux packages (deb / rpm / AppImage)
-    runs-on: ubuntu-22.04
+    name: Linux packages ${{ matrix.arch }} (deb / rpm / AppImage)
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+            deb_arch: amd64
+            vcpkg_triplet: x64-linux
+            appimage_arch: x86_64
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+            deb_arch: arm64
+            vcpkg_triplet: arm64-linux
+            appimage_arch: aarch64
 
     env:
       BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
@@ -163,9 +177,9 @@ jobs:
       - name: Install vcpkg dependencies
         run: |
           # 在源码目录跑（读 vcpkg.json 的 manifest 模式），与上游 CI 的写法一致
-          VCPKG_DEFAULT_HOST_TRIPLET=x64-linux \
-          $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
-          ls "$VCPKG_ROOT/installed/x64-linux/lib" | head -10
+          VCPKG_DEFAULT_HOST_TRIPLET=${{ matrix.vcpkg_triplet }} \
+          $VCPKG_ROOT/vcpkg install --triplet ${{ matrix.vcpkg_triplet }} --x-install-root="$VCPKG_ROOT/installed"
+          ls "$VCPKG_ROOT/installed/${{ matrix.vcpkg_triplet }}/lib" | head -10
 
       # ---------- bridge 生成（缺省用 flutter 3.22.3） ----------
       - name: Generate flutter_rust_bridge bindings (if missing)
@@ -203,6 +217,8 @@ jobs:
 
       # ---------- 构建：cargo + flutter ----------
       - name: Build (cargo + flutter + deb)
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
         run: |
           export PATH=/opt/flutter/bin:$HOME/.cargo/bin:$PATH
           python3 build.py --flutter --unix-file-copy-paste 2>&1 | tail -60
@@ -266,11 +282,11 @@ jobs:
           cat AppDir/AppRun
           chmod +x AppDir/AppRun
           curl -sSL -o /tmp/appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage
           chmod +x /tmp/appimagetool
           cd /tmp && /tmp/appimagetool --appimage-extract >/dev/null 2>&1 || true
-          ARCH=x86_64 /tmp/squashfs-root/AppRun /tmp/appbuild/AppDir \
-            "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-x86_64.AppImage" 2>&1 | tail -3
+          ARCH=${{ matrix.appimage_arch }} /tmp/squashfs-root/AppRun /tmp/appbuild/AppDir \
+            "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-${{ matrix.arch }}.AppImage" 2>&1 | tail -3
 
       - name: List artifacts
         run: ls -la out/
