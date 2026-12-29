@@ -417,9 +417,13 @@ jobs:
           set -e
           VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
           SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          # arch-makepkg-action 在容器里以 uid 2000 产出文件，先修权限/归属
+          sudo chown -R "$(id -u):$(id -g)" res out 2>/dev/null || true
+          sudo chmod -R u+rwX res out 2>/dev/null || true
           ls -la res/*.pkg.tar.zst || { echo "::error::no archlinux package"; exit 1; }
-          ZST=$(ls -1 res/*.pkg.tar.zst | head -1)
-          cp -f "$ZST" "out/${SLUG}-${VER}-${{ matrix.arch }}.pkg.tar.zst"
+          ZST=$(ls -1 res/*.pkg.tar.zst | grep -v -- '-debug-' | head -1)
+          sudo cp -f "$ZST" "out/${SLUG}-${VER}-${{ matrix.arch }}.pkg.tar.zst"
+          sudo chown "$(id -u):$(id -g)" "out/${SLUG}-${VER}-${{ matrix.arch }}.pkg.tar.zst" 2>/dev/null || true
           ls -la out/
 
       - name: List artifacts
