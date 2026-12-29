@@ -386,6 +386,42 @@ jobs:
           ARCH=${{ matrix.appimage_arch }} /tmp/squashfs-root/AppRun /tmp/appbuild/AppDir \
             "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-${{ matrix.arch }}.AppImage" 2>&1 | tail -3
 
+      - name: Patch archlinux PKGBUILD
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -e
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          sed -i "s/^pkgname=.*/pkgname=${SLUG}/" res/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${VER}/" res/PKGBUILD
+          # 注意顺序：先改带目录的长串，再改裸名字
+          sed -i "s|/usr/share/rustdesk/rustdesk|/usr/share/${SLUG}/${SLUG}|g" res/PKGBUILD
+          sed -i "s|/usr/share/rustdesk|/usr/share/${SLUG}|g; s|/usr/lib/rustdesk|/usr/lib/${SLUG}|g" res/PKGBUILD
+          sed -i "s|usr/bin/rustdesk|usr/bin/${SLUG}|g" res/PKGBUILD
+          sed -i "s/rustdesk-link\.desktop/${SLUG}-link.desktop/g; s/rustdesk\.desktop/${SLUG}.desktop/g; s/rustdesk\.service/${SLUG}.service/g" res/PKGBUILD
+          sed -i "s/rustdesk\.png/${SLUG}.png/g; s/rustdesk\.svg/${SLUG}.svg/g" res/PKGBUILD
+          sed -i "s/^arch=.*/arch=('x86_64')/" res/PKGBUILD
+          grep -n 'pkgname\|pkgver' res/PKGBUILD
+
+      - name: Build archlinux package
+        if: matrix.arch == 'x86_64'
+        uses: rustdesk-org/arch-makepkg-action@04200739ed1d0bf6f2188b6736b26a767c57a7f9
+        with:
+          packages:
+          scripts: |
+            cd res && HBB=`pwd`/.. FLUTTER=1 makepkg -f
+
+      - name: Collect archlinux package
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -e
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          ls -la res/*.pkg.tar.zst || { echo "::error::no archlinux package"; exit 1; }
+          ZST=$(ls -1 res/*.pkg.tar.zst | head -1)
+          cp -f "$ZST" "out/${SLUG}-${VER}-${{ matrix.arch }}.pkg.tar.zst"
+          ls -la out/
+
       - name: List artifacts
         run: ls -la out/
 
