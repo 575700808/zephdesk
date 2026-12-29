@@ -292,6 +292,10 @@ jobs:
         run: |
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
             export PATH=/opt/flutter-elinux/bin:$HOME/.cargo/bin:$PATH
+            export FLUTTER_ROOT=/opt/flutter-elinux/flutter
+            echo "FLUTTER_ROOT=/opt/flutter-elinux/flutter" >> $GITHUB_ENV
+            # flutter-elinux 要求 flutter 目录是 git 仓库
+            git -C /opt/flutter-elinux submodule update --init 2>/dev/null || true
             sed -i "s/flutter build linux --release/flutter-elinux build linux --release/g" ./build.py
             sed -i "s|x64/release|arm64/release|g" ./build.py
           else
