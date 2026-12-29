@@ -263,9 +263,22 @@ jobs:
           ls -la *.dmg
           echo "DMG=${SLUG}-${VER}-${{ matrix.arch }}.dmg" >> $GITHUB_ENV
 
-      - name: Upload dmg
+      - name: Create unsigned tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_NAME=$(basename "$APP")
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          rm -f "${SLUG}-${VER}-unsigned.tar.gz" || true
+          tar -czf "${SLUG}-${VER}-unsigned.tar.gz" -C "$(dirname "$APP")" "$APP_NAME"
+          ls -la "${SLUG}-${VER}-unsigned.tar.gz"
+
+      - name: Upload dmg + tar.gz
         uses: actions/upload-artifact@v4
         with:
           name: zephdesk-macos-${{ matrix.arch }}-${{ github.run_number }}
-          path: ${{ env.DMG }}
+          path: |
+            ${{ env.DMG }}
+            zephdesk-*-unsigned.tar.gz
           retention-days: 14
