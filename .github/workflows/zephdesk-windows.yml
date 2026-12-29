@@ -183,6 +183,15 @@ jobs:
           python3 scripts/brand_patch_full.py . "$BRAND_NAME"
           grep -c 'ZephdeskImpl' flutter/lib/generated_bridge.dart || true
 
+      - name: Sync Cargo.lock with brand-patched Cargo.toml
+        shell: bash
+        run: |
+          # brand patch 把根包名改成 zephdesk，Cargo.lock 还是 rustdesk；
+          # 旧流程靠 FRB codegen 隐式跑 cargo 同步锁，换成 artifact 下载后必须显式同步。
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo metadata --format-version 1 > /dev/null || true
+          git diff --stat Cargo.lock || true
+
       - name: Build (cargo + flutter + install.exe)
         shell: bash
         run: |
