@@ -494,6 +494,8 @@ jobs:
       - uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
         name: Build zephdesk sciter binary for ${{ matrix.job.arch }}
         id: sciter
+        # 打包失败时留给 fallback 重打包；真正编译失败由后面的 rename 步骤把关
+        continue-on-error: true
         with:
           arch: ${{ matrix.job.arch }}
           distro: ${{ matrix.job.distro }}
@@ -648,18 +650,27 @@ jobs:
             python3 ./build.py --package ./Release
 
       - name: Fix deb permissions and repack (fallback)
+        if: always()
         shell: bash
         run: |
           set -e
-          # 容器里 build.py 的 dpkg-deb 常因 DEBIAN 脚本权限 644 失败（tmpdeb 残留在 flutter/）
+          # 容器里 build.py 的 dpkg-deb 失败时（如 DEBIAN 脚本权限 644）tmpdeb 残留在 flutter/，
+          # 修复权限后重打包。上游对齐后（res/DEBIAN 755）此步应为 no-op。
           sudo chown -R "$(id -u):$(id -g)" flutter/tmpdeb 2>/dev/null || true
-          if [ ! -s zephdesk-*.deb ] 2>/dev/null || [ -z "$(ls zephdesk-*.deb 2>/dev/null)" ]; then
+          shopt -s nullglob
+          debs=(zephdesk-*.deb)
+          if [ "${#debs[@]}" -eq 0 ]; then
             if [ -d flutter/tmpdeb/DEBIAN ]; then
               echo "[fallback] repack tmpdeb with fixed perms"
               chmod 755 flutter/tmpdeb/DEBIAN/* || true
-              ( cd flutter && dpkg-deb -b tmpdeb ../zephdesk-$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' ../Cargo.toml).deb )
+              VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+              ( cd flutter && dpkg-deb -b tmpdeb ../zephdesk-${VER}.deb )
+            else
+              echo "::error::no deb and no tmpdeb to repack (build likely failed)"
+              exit 1
             fi
           fi
+          shopt -u nullglob
           ls -1 zephdesk-*.deb || { echo "::error::still no deb"; exit 1; }
 
       - name: Rename sciter deb
