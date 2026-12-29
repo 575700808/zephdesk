@@ -331,6 +331,22 @@ jobs:
           cp -f "$RPM" "$GITHUB_WORKSPACE/out/${SLUG}-${VER}.rpm"
           echo "rpm: out/${SLUG}-${VER}.rpm"
 
+      - name: Package suse rpm (rpmbuild)
+        run: |
+          set -e
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          SLUG=$(awk -F'"' '/^\[package\]/{f=1} f && /^name/{print $2; exit}' Cargo.toml)
+          mkdir -p out
+          # spec 里写的是 linux/x64；aarch64 要换 arm64
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            sed -i "s/linux\/x64/linux\/arm64/g" ./res/rpm-flutter-suse.spec
+          fi
+          HBB=`pwd` rpmbuild ./res/rpm-flutter-suse.spec -bb 2>&1 | tail -5
+          RPM=$(ls -1 ~/rpmbuild/RPMS/${{ matrix.arch }}/*.rpm 2>/dev/null | head -1)
+          [ -n "$RPM" ] || { echo "::error::no suse rpm produced"; exit 1; }
+          cp -f "$RPM" "out/${SLUG}-${VER}-suse.rpm"
+          echo "suse rpm: out/${SLUG}-${VER}-suse.rpm"
+
       - name: Package AppImage
         run: |
           set -e
