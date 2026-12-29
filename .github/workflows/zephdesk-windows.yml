@@ -12,9 +12,16 @@ permissions:
   contents: read
 
 jobs:
+  # bridge 产物（3.22 给 x64，3.44 给 arm64；arm64 的 *.freezed.dart 必须匹配 3.44 解析出的版本）
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: true
+
   build-windows:
     name: Windows ${{ matrix.arch }} (install.exe / msi / zip)
     runs-on: ${{ matrix.os }}
+    needs: [generate-bridge]
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -26,12 +33,14 @@ jobs:
             flutter_arch: x64
             msi_platform: x64
             rel_dir: x64
+            bridge_artifact: bridge-artifact
           - arch: arm64
             os: windows-11-arm
             triplet: arm64-windows-static
             flutter_arch: arm64
             msi_platform: arm64
             rel_dir: arm64
+            bridge_artifact: bridge-artifact-flutter-3.44
 
     env:
       BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
@@ -127,10 +136,12 @@ jobs:
           echo "C:\flutter344\bin" >> "$env:GITHUB_PATH"
           echo "FLUTTER_ROOT=C:\flutter344" >> "$env:GITHUB_ENV"
 
-      - name: Install flutter_rust_bridge_codegen
+      - name: Patch sources for Flutter 3.44 (arm64)
+        if: matrix.arch == 'arm64'
         shell: bash
         run: |
-          cargo install --locked flutter_rust_bridge_codegen@1.80.1 || \
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+
           cargo install --locked flutter_rust_bridge_codegen
 
       - name: Setup vcpkg
@@ -149,54 +160,42 @@ jobs:
 
       - name: Install vcpkg dependencies
         shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ env.VCPKG_TRIPLET }}
         run: |
-          # arm64 目标时宿主 triplet 必须保持 x64-windows-static（默认值），
-          # 否则 manifest 只装 arm64，宿主 x64 的 build-script 链接会缺 libsodium（LNK2019×132）
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
-          else
-            export VCPKG_DEFAULT_HOST_TRIPLET=${{ env.VCPKG_TRIPLET }}
-          fi
           C:/vcpkg/vcpkg.exe install --triplet ${{ env.VCPKG_TRIPLET }} --x-install-root="C:/vcpkg/installed"
 
-      - name: flutter pub get
+      - name: flutter pub get (lockfile enforced)
         shell: bash
         run: |
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            echo "flutter 3.44.9 needs a regenerated pubspec.lock; skip --enforce-lockfile"
-            cd flutter && flutter pub get 2>&1 | tail -3
-          else
-            cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
-          fi
+          cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -3
 
-      - name: Generate flutter_rust_bridge bindings (if missing)
+      - name: Restore bridge files
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.bridge_artifact }}
+          path: ./
+
+      - name: Re-apply brand patch after bridge restore
         shell: bash
         run: |
-          if [ ! -f src/bridge_generated.rs ] || [ ! -f flutter/lib/generated_bridge.dart ]; then
-            echo "generating bridge with flutter ${FLUTTER_OLD_VERSION}"
-            cp -f flutter/pubspec.yaml /tmp/pubspec.yaml.bak
-            cp -f flutter/pubspec.lock /tmp/pubspec.lock.bak || true
-            python3 - <<'PYEOF'
-          p = 'flutter/pubspec.yaml'
-          s = open(p).read()
-          open(p, 'w').write(s.replace('extended_text: 14.0.0', 'extended_text: 13.0.0'))
-          PYEOF
-            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff 2>/dev/null || true
-            (cd flutter && flutter pub get --enforce-lockfile 2>&1 | tail -2 || flutter pub get 2>&1 | tail -2)
-            flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
-              --dart-output ./flutter/lib/generated_bridge.dart \
-              --c-output ./flutter/macos/Runner/bridge_generated.h 2>&1 | tail -5
-            cp -f /tmp/pubspec.yaml.bak flutter/pubspec.yaml
-            cp -f /tmp/pubspec.lock.bak flutter/pubspec.lock || true
-            rm -rf flutter/.dart_tool
-          else
-            echo "bridge files already present; skip"
-          fi
+          # bridge 产物里还是 RustdeskImpl，恢复后重跑 brand patch 把两边对齐
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+          grep -c 'ZephdeskImpl' flutter/lib/generated_bridge.dart || true
 
       - name: Build (cargo + flutter + install.exe)
         shell: bash
         run: |
-          python3 build.py --flutter --hwcodec --vram 2>&1 | tail -80
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            # 上游 windows arm64 不开 hwcodec/vram（NVENC/QSV 在 WoA 上不可用）
+            # SODIUM_LIB_DIR: libsodium-sys 的 vendored msbuild 不支持 arm64（按指针宽度编出 x64 lib → LNK2019×132），
+            # 直接指向 vcpkg 的 arm64 库目录
+            export SODIUM_LIB_DIR="C:/vcpkg/installed/arm64-windows-static/lib"
+            ls -la "$SODIUM_LIB_DIR" | head -5
+            python3 build.py --flutter 2>&1 | tail -80
+          else
+            python3 build.py --flutter --hwcodec --vram 2>&1 | tail -80
+          fi
         continue-on-error: true
 
       - name: Rename outputs to zephdesk
