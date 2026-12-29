@@ -149,9 +149,14 @@ jobs:
 
       - name: Install vcpkg dependencies
         shell: bash
-        env:
-          VCPKG_DEFAULT_HOST_TRIPLET: ${{ env.VCPKG_TRIPLET }}
         run: |
+          # arm64 目标时宿主 triplet 必须保持 x64-windows-static（默认值），
+          # 否则 manifest 只装 arm64，宿主 x64 的 build-script 链接会缺 libsodium（LNK2019×132）
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
+          else
+            export VCPKG_DEFAULT_HOST_TRIPLET=${{ env.VCPKG_TRIPLET }}
+          fi
           C:/vcpkg/vcpkg.exe install --triplet ${{ env.VCPKG_TRIPLET }} --x-install-root="C:/vcpkg/installed"
 
       - name: flutter pub get
