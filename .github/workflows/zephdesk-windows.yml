@@ -259,3 +259,117 @@ jobs:
           name: zephdesk-windows-${{ matrix.arch }}-${{ github.run_number }}
           path: out/*
           retention-days: 14
+
+  # ---------- Windows x86 sciter（32 位自解压安装包） ----------
+  build-windows-sciter-x86:
+    name: Windows x86 sciter (installer exe)
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      BRAND_NAME: ${{ inputs.brand_name || 'ZephDesk' }}
+      LLVM_VERSION: "15.0.6"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Apply ZephDesk brand patch
+        shell: bash
+        run: |
+          python3 scripts/brand_patch_full.py . "$BRAND_NAME"
+
+      - name: Install 32-bit LLVM and Clang
+        uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install Rust toolchain (nightly i686, sciter abi_thiscall requires nightly)
+        shell: bash
+        run: |
+          rustup toolchain install nightly-2023-10-13-i686-pc-windows-msvc \
+            --target i686-pc-windows-msvc --component rustfmt \
+            --profile minimal --no-self-update --force-non-host
+          rustup default nightly-2023-10-13-i686-pc-windows-msvc --force-non-host
+
+      - name: Setup vcpkg
+        shell: bash
+        run: |
+          if [ -f C:/vcpkg/vcpkg.exe ]; then
+            echo "vcpkg already present (runner preinstalled)"
+          else
+            rm -rf C:/vcpkg
+            git clone https://github.com/microsoft/vcpkg C:/vcpkg
+            C:/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          fi
+          echo "VCPKG_ROOT=C:/vcpkg" >> $GITHUB_ENV
+
+      - name: Install vcpkg dependencies (x86-windows-static)
+        shell: bash
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x86-windows-static
+        run: |
+          C:/vcpkg/vcpkg.exe install --triplet x86-windows-static --x-install-root="C:/vcpkg/installed"
+
+      - name: Build sciter x86
+        id: build
+        shell: bash
+        run: |
+          python3 res/inline-sciter.py
+          # sciter 32 位要走 dyn_x86 分支，并固定 sciter-rs 版本（上游同款）
+          sed -i 's/branch = "dyn"/branch = "dyn_x86"/g' ./Cargo.toml
+          cargo update -p sciter-rs --precise 674e07d3066ca9a92ced3816203ab6b652629d1e
+          cargo build --locked --features inline,vram,hwcodec --release --bins
+          mkdir -p ./Release
+          for b in zephdesk rustdesk; do
+            if [ -f "./target/release/$b.exe" ]; then cp "./target/release/$b.exe" "./Release/zephdesk.exe"; break; fi
+          done
+          [ -f ./Release/zephdesk.exe ] || { echo "::error::no exe produced"; exit 1; }
+          curl -LJ -o ./Release/sciter.dll https://github.com/c-smile/sciter-sdk/raw/f33df075d9eb2f8d252cb88f1b2c8096e56197ed/bin.win/x32/sciter.dll
+          echo "285f3e6a051a7c61845cd7e4d2120781b6bdf411239f70a85c65b38a52d38f28  ./Release/sciter.dll" | sha256sum -c -
+          curl -LJ -o ./usbmmidd_v2.zip https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip
+          echo "629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51  usbmmidd_v2.zip" | sha256sum -c -
+          unzip usbmmidd_v2.zip
+          # 保留 x64 文件：32 位程序在 64 位系统上要用 64 位 driverinstaller 装驱动
+          rm -rf ./usbmmidd_v2/deviceinstaller.exe ./usbmmidd_v2/usbmmidd.bat
+          mv ./usbmmidd_v2 ./Release || true
+
+      - name: find Runner.res
+        continue-on-error: true
+        shell: bash
+        run: |
+          runner_res=$(find . -name "Runner.res");
+          if [ "$runner_res" == "" ]; then
+            echo "Runner.res: not found";
+          else
+            echo "Runner.res: $runner_res";
+            cp $runner_res ./libs/portable/Runner.res;
+          fi
+
+      - name: Build self-extracted installer exe
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../Release/ -o . -e ../../Release/zephdesk.exe
+          popd
+          VER=$(awk -F'"' '/^\[package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          mkdir -p ./SignOutput
+          for p in ./target/release/rustdesk-portable-packer.exe ./target/release/zephdesk-portable-packer.exe; do
+            if [ -f "$p" ]; then
+              cp "$p" "./SignOutput/zephdesk-${VER}-x86-sciter.exe"
+              break
+            fi
+          done
+          [ -f "./SignOutput/zephdesk-${VER}-x86-sciter.exe" ] || { echo "::error::packer exe not produced"; ls -la ./target/release/*.exe 2>/dev/null || true; exit 1; }
+          ls -la ./SignOutput/
+
+      - name: Upload installer exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-windows-x86-sciter-${{ github.run_number }}
+          path: ./SignOutput/zephdesk-*-x86-sciter.exe
+          if-no-files-found: error
+          retention-days: 14
