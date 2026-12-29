@@ -541,7 +541,7 @@ jobs:
             # arm-linux 需要源码编译 CMake / vcpkg（没有预编译包）
             if [ "${{ matrix.job.vcpkg_triplet }}" = "arm-linux" ]; then
               apt-get install -y gcc-8 g++-8
-              git clone --depth 1 https://github.com/kitware/cmake -b "${{ env.SCITER_ARMV7_CMAKE_VERSION }}" /tmp/cmake
+              git clone --depth 1 https://github.com/kitware/cmake -b "v${{ env.SCITER_ARMV7_CMAKE_VERSION }}" /tmp/cmake
               case ${{ env.SCITER_ARMV7_CMAKE_VERSION }} in
                 3.29.7) CMAKE_COMMIT=928571f3c25637ed7d38fb100b3966ce1e2ab51f ;;
               esac
