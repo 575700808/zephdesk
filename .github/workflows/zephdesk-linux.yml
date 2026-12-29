@@ -275,6 +275,15 @@ jobs:
           fi
 
       # ---------- 构建：cargo + flutter ----------
+      - name: Sync Cargo.lock with brand-patched Cargo.toml
+        shell: bash
+        run: |
+          # brand patch 把 Cargo.toml 的 name 改成 zephdesk，Cargo.lock 里还是 rustdesk；
+          # 用 cargo metadata（只解析依赖、不编译）让 cargo 把锁文件补齐。
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo metadata --format-version 1 > /dev/null 2>&1 || true
+          git diff --stat Cargo.lock || true
+
       - name: Build (cargo + flutter + deb)
         env:
           DEB_ARCH: ${{ matrix.deb_arch }}
