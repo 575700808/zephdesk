@@ -945,8 +945,8 @@ pub fn username() -> String {
 #[inline(always)]
 #[cfg(not(target_os = "ios"))]
 pub fn whoami_hostname() -> String {
-    let mut hostname = whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_string());
-    hostname.make_ascii_lowercase();
+    // 保留主机名原始大小写：不再强制小写（2026-12-30，地址簿/卡片显示真实主机名大小写）
+    let hostname = whoami::fallible::hostname().unwrap_or_else(|_| "localhost".to_string());
     hostname
 }
 
