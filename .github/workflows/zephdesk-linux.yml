@@ -1213,6 +1213,14 @@ jobs:
           [ "${#debs[@]}" -eq 1 ] || { echo "::error::expected one deb, found: ${debs[*]:-none}"; exit 1; }
           mv "${debs[0]}" "${debs[0]%.deb}-riscv64.deb"
 
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephdesk-deb-riscv64-${{ github.run_number }}
+          path: zephdesk-*-riscv64.deb
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Check the deb
         shell: bash
         run: |
@@ -1230,14 +1238,7 @@ jobs:
           elfs=$(find /tmp/deb/usr -type f -exec file -F $'\t' {} + | awk -F '\t' '$2 ~ /^ *ELF/')
           bad=$(awk -F '\t' '$2 !~ /RISC-V/' <<< "$elfs")
           if [ -n "$bad" ]; then echo "::error::$deb carries non-riscv64 ELF:"; echo "$bad"; exit 1; fi
-          dpkg -c "$deb" | grep -qE 'usr/lib/zephdesk/libdrmtap\.so\.0\.[0-9]+' \
-            || dpkg -c "$deb" | grep -qE 'usr/lib/rustdesk/libdrmtap\.so\.0\.[0-9]+' \
+          # 注意：不要用 `dpkg -c | grep -q`（pipefail 下 SIGPIPE 会误判失败），先落变量
+          contents=$(dpkg -c "$deb")
+          echo "$contents" | grep -qE 'usr/lib/(zephdesk|rustdesk)/libdrmtap\.so\.0\.[0-9]+' \
             || { echo "::error::no libdrmtap in deb"; exit 1; }
-
-      - name: Upload deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: zephdesk-deb-riscv64-${{ github.run_number }}
-          path: zephdesk-*-riscv64.deb
-          if-no-files-found: error
-          retention-days: 14
