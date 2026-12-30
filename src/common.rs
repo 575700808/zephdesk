@@ -968,6 +968,85 @@ pub fn hostname() -> String {
 }
 
 #[inline]
+
+// ---------- 阶段2 前瞻：硬件详情采集（feat/hardware-report 分支） ----------
+// 尽力而为：失败/不可用返回空串；Android 的 MAC 受系统限制（10+ 拿不到真实地址）
+
+#[cfg(windows)]
+fn run_ps(cmd: &str) -> String {
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", cmd])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+pub fn hw_mac() -> String {
+    run_ps("(Get-CimInstance Win32_NetworkAdapter -Filter \'NetEnabled=true\').MACAddress -join \';\'")
+}
+
+#[cfg(windows)]
+pub fn hw_board() -> String {
+    run_ps("$b=Get-CimInstance Win32_BaseBoard; ($b.Manufacturer, $b.Product) -join \' \'")
+}
+
+#[cfg(windows)]
+pub fn hw_gpu() -> String {
+    run_ps("(Get-CimInstance Win32_VideoController).Name -join \';\'")
+}
+
+#[cfg(windows)]
+pub fn hw_disks() -> String {
+    run_ps("(Get-CimInstance Win32_DiskDrive | ForEach-Object { $_.Model.Trim() }) -join \';\'")
+}
+
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+pub fn hw_mac() -> String {
+    let mut out = Vec::new();
+    if let Ok(mut entries) = std::fs::read_dir("/sys/class/net") {
+        let mut dirs: Vec<_> = entries.flatten().collect();
+        dirs.sort_by_key(|e| e.file_name());
+        for e in dirs {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == "lo" { continue; }
+            if let Ok(mac) = std::fs::read_to_string(format!("/sys/class/net/{}/address", name)) {
+                out.push(format!("{}={}", name, mac.trim()));
+            }
+        }
+    }
+    out.join(";")
+}
+
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+pub fn hw_board() -> String {
+    let v = std::fs::read_to_string("/sys/class/dmi/id/board_vendor").map(|s| s.trim().to_string()).unwrap_or_default();
+    let n = std::fs::read_to_string("/sys/class/dmi/id/board_name").map(|s| s.trim().to_string()).unwrap_or_default();
+    format!("{} {}", v, n).trim().to_string()
+}
+
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+pub fn hw_gpu() -> String {
+    std::process::Command::new("sh").args(["-c", "lspci 2>/dev/null | grep -iE \'vga|3d|display\' | sed \'s/.*: //\' | paste -sd\';\' -"]).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+pub fn hw_disks() -> String {
+    std::process::Command::new("sh").args(["-c", "lsblk -d -n -o MODEL,SIZE 2>/dev/null | sed \'s/\\s\\+/ /g\' | paste -sd\';\' -"]).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+// macOS / Android / iOS：TODO（macOS 走 system_profiler 较慢；Android MAC 受系统限制）
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+pub fn hw_mac() -> String { String::new() }
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+pub fn hw_board() -> String { String::new() }
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+pub fn hw_gpu() -> String { String::new() }
+#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+pub fn hw_disks() -> String { String::new() }
+
 pub fn get_sysinfo() -> serde_json::Value {
     use hbb_common::sysinfo::System;
     let mut system = System::new();
@@ -995,7 +1074,7 @@ pub fn get_sysinfo() -> serde_json::Value {
     }
     let hostname = hostname(); // sys.hostname() return localhost on android in my test
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    let out;
+    let mut out;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let mut out;
     out = json!({
@@ -1011,6 +1090,11 @@ pub fn get_sysinfo() -> serde_json::Value {
             out["username"] = json!(username);
         }
     }
+    // 阶段2 前瞻：硬件详情字段（服务端 peers 表同步加列后入库）
+    out["mac"] = json!(hw_mac());
+    out["board"] = json!(hw_board());
+    out["disks"] = json!(hw_disks());
+    out["gpu"] = json!(hw_gpu());
     out
 }
 
