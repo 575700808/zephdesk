@@ -182,13 +182,16 @@ jobs:
 
       - name: Generate update.json + ed25519 signature
         shell: bash
+        env:
+          ZD_UPDATE_SIGN_KEY: ${{ secrets.ZD_UPDATE_SIGN_KEY }}
         run: |
           set -euo pipefail
           echo "M1 keygen"
           V="${{ inputs.tag }}"
           REPO="${{ github.repository }}"
-          # --- ed25519 密钥对（每次发布生成；公钥随客户端分发用于校验） ---
-          openssl genpkey -algorithm ed25519 -out /tmp/zd-ed25519-sk.pem
+          # --- ed25519 签名私钥：来自 repo secret（固定密钥，客户端内置公钥验签） ---
+          echo "M1 keygen"
+          printf '%s' "$ZD_UPDATE_SIGN_KEY" > /tmp/zd-ed25519-sk.pem
           echo "M2 pub"
           openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem
           echo "M3 pkraw"
