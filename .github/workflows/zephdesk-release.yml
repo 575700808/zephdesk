@@ -202,7 +202,13 @@ jobs:
           REPO="${{ github.repository }}"
           # --- ed25519 签名私钥：来自 repo secret（固定密钥，客户端内置公钥验签） ---
           echo "M1 keygen"
-          printf '%s' "$ZD_UPDATE_SIGN_KEY" > /tmp/zd-ed25519-sk.pem
+          # 无签名私钥 secret（fork/复制仓库场景）时用临时密钥，保证发布流程不中断
+          if [ -z "${ZD_UPDATE_SIGN_KEY:-}" ]; then
+            echo "::warning::ZD_UPDATE_SIGN_KEY not set - generating EPHEMERAL signing key (update.json.sig will NOT match your fixed pubkey)"
+            openssl genpkey -algorithm ed25519 -out /tmp/zd-ed25519-sk.pem
+          else
+            printf '%s' "$ZD_UPDATE_SIGN_KEY" > /tmp/zd-ed25519-sk.pem
+          fi
           echo "M2 pub"
           openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem
           echo "M3 pkraw"
