@@ -233,6 +233,20 @@ jobs:
           cp -f "$APK" "out/${SLUG}-${VER}-${{ matrix.arch }}.apk"
           ls -la out/
 
+      - name: Sign APK (release keystore)
+        shell: bash
+        env:
+          ZD_ANDROID_KEYSTORE: ${{ secrets.ZD_ANDROID_KEYSTORE }}
+          ZD_ANDROID_KEYSTORE_PASS: ${{ secrets.ZD_ANDROID_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          apk=$(ls out/zephdesk-*.apk | head -1)
+          "${BT}zipalign" -f -p 4 "$apk" "${apk%.apk}-aligned.apk"
+          "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
+          "${BT}apksigner" verify --print-certs "$apk" | head -2
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -387,6 +401,20 @@ jobs:
           [ -n "$APK" ] || { echo "::error::no universal apk produced"; ls flutter/build/app/outputs/flutter-apk/; exit 1; }
           cp -f "$APK" "out/${SLUG}-${VER}-universal.apk"
           ls -la out/
+
+      - name: Sign universal APK (release keystore)
+        shell: bash
+        env:
+          ZD_ANDROID_KEYSTORE: ${{ secrets.ZD_ANDROID_KEYSTORE }}
+          ZD_ANDROID_KEYSTORE_PASS: ${{ secrets.ZD_ANDROID_KEYSTORE_PASS }}
+        run: |
+          set -euo pipefail
+          echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          apk=$(ls out/zephdesk-*.apk | head -1)
+          "${BT}zipalign" -f -p 4 "$apk" "${apk%.apk}-aligned.apk"
+          "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
+          "${BT}apksigner" verify --print-certs "$apk" | head -2
 
       - name: Upload universal APK artifact
         uses: actions/upload-artifact@v4
