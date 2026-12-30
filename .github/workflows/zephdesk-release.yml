@@ -184,12 +184,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "M1 keygen"
           V="${{ inputs.tag }}"
           REPO="${{ github.repository }}"
           # --- ed25519 密钥对（每次发布生成；公钥随客户端分发用于校验） ---
-          openssl genpkey -algorithm ed25519 -out /tmp/zd-ed25519-sk.pem 2>/dev/null
-          openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem 2>/dev/null
-          PK_RAW=$(openssl pkey -in /tmp/zd-ed25519-pk.pem -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)
+          openssl genpkey -algorithm ed25519 -out /tmp/zd-ed25519-sk.pem
+          echo "M2 pub"
+          openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem
+          echo "M3 pkraw"
+          PK_RAW=$(openssl pkey -in /tmp/zd-ed25519-pk.pem -pubout -outform DER | tail -c 32 | base64 -w0)
           KEY_ID="2026-ed25519-zephdesk"
           # --- update.json（官方 schema：windows exe/msi + x86 sciter exe + macos dmg） ---
           python3 - <<PY
@@ -227,8 +230,10 @@ jobs:
           json.dump(doc, open("zephdesk-update.json", "w"), separators=(",", ":"))
           print("update.json written,", len(arts), "entries")
           PY
+          echo "M4 sign"
           # --- 签名（对文件原始字节做 ed25519，64 字节 → base64 信封） ---
           openssl pkeyutl -sign -inkey /tmp/zd-ed25519-sk.pem -rawin -in zephdesk-update.json -out /tmp/update.sig.raw
+          echo "M5 sig envelope"
           python3 - <<PY
           import base64, json
           sig = base64.b64encode(open("/tmp/update.sig.raw", "rb").read()).decode()
