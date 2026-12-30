@@ -7,6 +7,14 @@ on:
         description: "Release tag / version (e.g. 1.5.5)"
         required: true
         default: "1.5.5"
+      branch:
+        description: "Branch whose artifacts to collect (head_branch filter)"
+        required: false
+        default: "preview"
+      prerelease:
+        description: "Mark release as pre-release (true = 前瞻版，不进正式更新通道)"
+        required: false
+        default: "true"
 
 permissions:
   contents: write
@@ -28,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch }}
         run: |
           set -euo pipefail
           mkdir -p dl sel
@@ -56,12 +65,13 @@ jobs:
             gh api "repos/$REPO/actions/artifacts?per_page=100&page=$p" > "dl/page$p.json" || echo "{}" > "dl/page$p.json"
           done
           python3 - <<'PY' > dl/picked.txt
-          import json, glob
+          import json, glob, os
           arts = []
           for p in glob.glob('dl/page*.json'):
               try: arts += json.load(open(p)).get('artifacts', [])
               except Exception: pass
           arts.sort(key=lambda a: a['created_at'], reverse=True)
+          BRANCH = os.environ.get('BRANCH', '')
           pats = [l.strip() for l in open('dl/patterns.txt') if l.strip()]
           import re
           picked = {}
@@ -69,6 +79,7 @@ jobs:
               rx = re.compile('^' + re.escape(pat) + r'\d+$')
               for a in arts:
                   if a['expired']: continue
+                  if BRANCH and (a.get('workflow_run') or {}).get('head_branch') != BRANCH: continue
                   if rx.match(a['name']):
                       picked[pat] = a
                       break
@@ -175,7 +186,7 @@ jobs:
 
             30 assets: 27 build artifacts + update.json(+sig) + sbom.json
           draft: false
-          prerelease: false
+          prerelease: ${{ inputs.prerelease == 'true' }}
           files: release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
