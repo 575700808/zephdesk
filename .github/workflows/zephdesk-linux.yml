@@ -1223,7 +1223,8 @@ jobs:
           deb="${debs[0]}"
           [ "$(dpkg-deb -f "$deb" Architecture)" = riscv64 ]
           rm -rf /tmp/deb && dpkg-deb -R "$deb" /tmp/deb
-          for f in zephdesk lib/libzephdesk.so lib/libflutter_linux_gtk.so lib/libapp.so; do
+          # FFI 库经 CMake install RENAME 固定为 librustdesk.so（品牌不改这个名）
+          for f in zephdesk lib/librustdesk.so lib/libflutter_linux_gtk.so lib/libapp.so; do
             [ -f "/tmp/deb/usr/share/zephdesk/$f" ] || { echo "::error::$deb has no $f"; exit 1; }
           done
           elfs=$(find /tmp/deb/usr -type f -exec file -F $'\t' {} + | awk -F '\t' '$2 ~ /^ *ELF/')
