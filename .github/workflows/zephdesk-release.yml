@@ -7,20 +7,15 @@ on:
         description: "Release tag / version (e.g. 1.5.5)"
         required: true
         default: "1.5.5"
-      wait_macos_intel:
-        description: "是否等 macOS x86_64（留空=只用已完成的）"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
 
 jobs:
   publish:
-    name: Publish ZephDesk ${{ inputs.tag }}
+    name: Publish ZephDesk ${{ inputs.tag }} (30 assets)
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 150
 
     steps:
       - name: Checkout
@@ -28,84 +23,244 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download artifacts from the latest successful runs
+      - name: Download latest artifacts for every asset
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          pick() {
-            # 优先取完成的成功 run；没有就退一步取「还在跑但已有成功 artifact」的最近 run
-            local r
-            r=$(gh run list --workflow "$1" --status success --limit 1 --json databaseId \
-              | jq -r '.[0].databaseId // empty')
-            if [ -z "$r" ]; then
-              r=$(gh run list --workflow "$1" --limit 5 --json databaseId,status \
-                | jq -r '.[] | select(.status!="completed") | .databaseId' | head -1)
-              echo "::warning::no completed-success run for $1, fallback to in-progress run $r" >&2
-            fi
-            echo "$r"
-          }
-          dl() {
-            local wf="$1" dest="$2"
-            local run="$(pick "$wf")"
-            if [ -z "$run" ]; then echo "skip $wf (no successful run)"; return 0; fi
-            echo "== $wf -> run $run =="
-            gh run download "$run" -R "${{ github.repository }}" -D "dist/$dest" || true
-          }
-          dl zephdesk-linux.yml linux
-          dl zephdesk-android.yml android
-          dl zephdesk-windows.yml windows
-          # macOS：run 可能还 in_progress（x86_64 未完成），扫最近 6 个 run 找带 dmg 的 artifact
-          dl_mac() {
-            local runs run found=0
-            runs=$(gh run list --workflow zephdesk-macos.yml --limit 6 --json databaseId | jq -r '.[].databaseId')
-            for run in $runs; do
-              gh run download "$run" -R "${{ github.repository }}" -D "dist/macos" >/dev/null 2>&1 || continue
-              if find dist/macos -name '*.dmg' | grep -q .; then
-                echo "macos dmg from run $run"; found=1; break
-              fi
-              rm -rf dist/macos
-            done
-            [ "$found" = "1" ] || echo "::warning::no macOS dmg artifact found in recent runs"
-          }
-          dl_mac
-          # 源码包不再自打：GitHub Release 页面自带 Source code (zip / tar.gz)
-          find dist -type f | head -40
-          du -sh dist
+          mkdir -p dl sel
+          # 每个资产对应一个 artifact 名前缀（取全库最新的未过期 artifact）
+          cat > dl/patterns.txt <<'EOF'
+          zephdesk-linux-x86_64-
+          zephdesk-linux-aarch64-
+          zephdesk-sciter-x86_64-
+          zephdesk-sciter-armv7-
+          zephdesk-deb-riscv64-
+          zephdesk-flatpak-x86_64-
+          zephdesk-flatpak-aarch64-
+          zephdesk-flatpak-x86_64-sciter-
+          zephdesk-windows-x64-
+          zephdesk-windows-arm64-
+          zephdesk-windows-x86-sciter-
+          zephdesk-macos-x86_64-
+          zephdesk-macos-aarch64-
+          zephdesk-android-x86_64-
+          zephdesk-android-aarch64-
+          zephdesk-android-armv7-
+          zephdesk-android-universal-
+          EOF
+          # 全库 artifact 清单（5 页 × 100）
+          for p in 1 2 3 4 5; do
+            gh api "repos/$REPO/actions/artifacts?per_page=100&page=$p" > "dl/page$p.json" || echo "{}" > "dl/page$p.json"
+          done
+          python3 - <<'PY' > dl/picked.txt
+          import json, glob
+          arts = []
+          for p in glob.glob('dl/page*.json'):
+              try: arts += json.load(open(p)).get('artifacts', [])
+              except Exception: pass
+          arts.sort(key=lambda a: a['created_at'], reverse=True)
+          pats = [l.strip() for l in open('dl/patterns.txt') if l.strip()]
+          picked = {}
+          for pat in pats:
+              for a in arts:
+                  if a['expired']: continue
+                  if a['name'].startswith(pat):
+                      picked[pat] = a
+                      break
+          for pat, a in picked.items():
+              print(f"{a['id']}\t{a['name']}\t{a['size_in_bytes']}")
+          missing = [p for p in pats if p not in picked]
+          if missing:
+              print("::error::missing artifacts: " + ",".join(missing))
+              raise SystemExit(1)
+          PY
+          echo "== picked artifacts =="
+          cat dl/picked.txt
+          while IFS=$'\t' read -r id name size; do
+            echo "== download $name ($size) =="
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "dl/$name.zip"
+            mkdir -p "dl/x/$name"
+            python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "dl/$name.zip" "dl/x/$name"
+          done < dl/picked.txt
+          find dl/x -type f | head -60
 
-      - name: Flatten into rustdesk-style names
+      - name: Flatten into official-style names
         shell: bash
         run: |
           set -euo pipefail
           V="${{ inputs.tag }}"
           rm -rf release && mkdir -p release
-          # 收集所有要上传的文件（按 basename 去重），rustdesk- 前缀改 zephdesk-
-          find dist -type f | while read -r f; do
+          # dest 文件名映射：artifact 目录 + 源文件名 → 官方命名风格（zephdesk 前缀）
+          mapname() {
+            local art="$1" f="$2"
+            case "$art" in
+              zephdesk-linux-x86_64-*)
+                case "$f" in
+                  zephdesk-*.deb)        echo "zephdesk-$V-x86_64.deb" ;;
+                  zephdesk-*-suse.rpm)   echo "zephdesk-$V-0.x86_64-suse.rpm" ;;
+                  zephdesk-*.rpm)        echo "zephdesk-$V-0.x86_64.rpm" ;;
+                  *x86_64.AppImage)      echo "zephdesk-$V-x86_64.AppImage" ;;
+                  *x86_64.pkg.tar.zst)   echo "zephdesk-$V-0-x86_64.pkg.tar.zst" ;;
+                  *) echo "" ;;
+                esac ;;
+              zephdesk-linux-aarch64-*)
+                case "$f" in
+                  zephdesk-*.deb)        echo "zephdesk-$V-aarch64.deb" ;;
+                  zephdesk-*-suse.rpm)   echo "zephdesk-$V-0.aarch64-suse.rpm" ;;
+                  zephdesk-*.rpm)        echo "zephdesk-$V-0.aarch64.rpm" ;;
+                  *aarch64.AppImage)     echo "zephdesk-$V-aarch64.AppImage" ;;
+                  *) echo "" ;;
+                esac ;;
+              zephdesk-sciter-x86_64-*)  echo "zephdesk-$V-x86_64-sciter.deb" ;;
+              zephdesk-sciter-armv7-*)   echo "zephdesk-$V-armv7-sciter.deb" ;;
+              zephdesk-deb-riscv64-*)    echo "zephdesk-$V-riscv64.deb" ;;
+              zephdesk-flatpak-x86_64-sciter-*) echo "zephdesk-$V-x86_64-sciter.flatpak" ;;
+              zephdesk-flatpak-x86_64-*) echo "zephdesk-$V-x86_64.flatpak" ;;
+              zephdesk-flatpak-aarch64-*) echo "zephdesk-$V-aarch64.flatpak" ;;
+              zephdesk-windows-x64-*)
+                case "$f" in
+                  *install.exe) echo "zephdesk-$V-x86_64.exe" ;;
+                  zephdesk-*.msi) echo "zephdesk-$V-x86_64.msi" ;;
+                  *) echo "" ;;  # windows zip 不在官方 30 清单里，跳过
+                esac ;;
+              zephdesk-windows-arm64-*)
+                case "$f" in
+                  *install.exe) echo "zephdesk-$V-aarch64.exe" ;;
+                  zephdesk-*.msi) echo "zephdesk-$V-aarch64.msi" ;;
+                  *) echo "" ;;
+                esac ;;
+              zephdesk-windows-x86-sciter-*) echo "zephdesk-$V-x86-sciter.exe" ;;
+              zephdesk-macos-x86_64-*)
+                case "$f" in
+                  *.dmg) echo "zephdesk-$V-x86_64.dmg" ;;
+                  *unsigned.tar.gz) echo "zephdesk-$V-unsigned.tar.gz" ;;
+                  *) echo "" ;;
+                esac ;;
+              zephdesk-macos-aarch64-*)
+                case "$f" in
+                  *.dmg) echo "zephdesk-$V-aarch64.dmg" ;;
+                  *) echo "" ;;  # tar.gz 只取 x86_64 的（官方单文件）
+                esac ;;
+              zephdesk-android-x86_64-*)  echo "zephdesk-$V-x86_64-signed.apk" ;;
+              zephdesk-android-aarch64-*) echo "zephdesk-$V-aarch64-signed.apk" ;;
+              zephdesk-android-armv7-*)   echo "zephdesk-$V-armv7-signed.apk" ;;
+              zephdesk-android-universal-*) echo "zephdesk-$V-universal-signed.apk" ;;
+              *) echo "" ;;
+            esac
+          }
+          while IFS= read -r f; do
+            art=$(echo "$f" | cut -d/ -f3)
             b=$(basename "$f")
-            case "$b" in
-              *.deb|*.rpm|*.AppImage|*.msi|*.exe|*.dmg|*.apk|*.zip|*.tar.gz|*.zst|*.flatpak) ;;
-              *) continue ;;
-            esac
-            nb="$b"
-            case "$b" in
-              rustdesk-*) nb="zephdesk-${b#rustdesk-}" ;;
-            esac
-            cp -f "$f" "release/$nb"
-          done
+            dest=$(mapname "$art" "$b")
+            [ -n "$dest" ] || continue
+            cp -f "$f" "release/$dest"
+          done < <(find dl/x -type f)
           ls -la release/
-          echo "--- count:"; ls release | wc -l
+          N=$(ls release | wc -l)
+          echo "release file count: $N"
+          [ "$N" -eq 27 ] || { echo "::error::expected 27 build assets, got $N"; ls release; exit 1; }
 
-      - name: Publish release
+      - name: Publish release (27 build assets)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
           name: ${{ inputs.tag }}
           body: |
             ZephDesk ${{ inputs.tag }} — 基于 rustdesk 1.5.5 的全平台构建
+
+            30 assets: 27 build artifacts + update.json(+sig) + sbom.json
           draft: false
           prerelease: false
           files: release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate update.json + ed25519 signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ inputs.tag }}"
+          REPO="${{ github.repository }}"
+          # --- ed25519 密钥对（每次发布生成；公钥随客户端分发用于校验） ---
+          openssl genpkey -algorithm ed25519 -out /tmp/zd-ed25519-sk.pem 2>/dev/null
+          openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem 2>/dev/null
+          PK_RAW=$(openssl pkey -in /tmp/zd-ed25519-pk.pem -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)
+          KEY_ID="2026-ed25519-zephdesk"
+          # --- update.json（官方 schema：windows exe/msi + x86 sciter exe + macos dmg） ---
+          python3 - <<PY
+          import hashlib, json, os
+          V = "$V"
+          REPO = "$REPO"
+          entries = [
+            ("macos",   "aarch64", "dmg", f"zephdesk-{V}-aarch64.dmg"),
+            ("macos",   "x86_64",  "dmg", f"zephdesk-{V}-x86_64.dmg"),
+            ("windows", "aarch64", "exe", f"zephdesk-{V}-aarch64.exe"),
+            ("windows", "aarch64", "msi", f"zephdesk-{V}-aarch64.msi"),
+            ("windows", "x86",     "exe", f"zephdesk-{V}-x86-sciter.exe"),
+            ("windows", "x86_64",  "exe", f"zephdesk-{V}-x86_64.exe"),
+            ("windows", "x86_64",  "msi", f"zephdesk-{V}-x86_64.msi"),
+          ]
+          arts = []
+          for platform, arch, fmt, fn in entries:
+              h = hashlib.sha256(open(f"release/{fn}", "rb").read()).hexdigest()
+              size = os.path.getsize(f"release/{fn}")
+              arts.append({
+                  "arch": arch, "file_name": fn, "format": fmt, "platform": platform,
+                  "sha256": h, "size": size,
+                  "url": f"https://github.com/{REPO}/releases/download/{V}/{fn}",
+              })
+          doc = {
+              "app": "zephdesk",
+              "artifacts": arts,
+              "package_id": "zephdesk",
+              "published_at": __import__("datetime").datetime.now().astimezone().isoformat(timespec="seconds"),
+              "release_id": V,
+              "schema_version": 1,
+              "signature_key_id": "$KEY_ID",
+              "version": V,
+          }
+          json.dump(doc, open("zephdesk-update.json", "w"), separators=(",", ":"))
+          print("update.json written,", len(arts), "entries")
+          PY
+          # --- 签名（对文件原始字节做 ed25519，64 字节 → base64 信封） ---
+          openssl pkeyutl -sign -inkey /tmp/zd-ed25519-sk.pem -rawin -in zephdesk-update.json -out /tmp/update.sig.raw
+          python3 - <<PY
+          import base64, json
+          sig = base64.b64encode(open("/tmp/update.sig.raw", "rb").read()).decode()
+          json.dump({"algorithm": "ed25519", "key_id": "$KEY_ID", "schema_version": 1,
+                     "signature": sig}, open("zephdesk-update.json.sig", "w"), separators=(",", ":"))
+          print("sig written")
+          PY
+          # 公钥记录到 job summary（客户端分发/校验用）
+          {
+            echo "### ZephDesk $V release signing key"
+            echo '- key_id: `'"$KEY_ID"'`'
+            echo '- public key (base64 raw 32B): `'"$PK_RAW"'`'
+            echo '- 用途: 客户端校验 zephdesk-update.json（签名同 json 信封格式）'
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -la zephdesk-update.json zephdesk-update.json.sig
+
+      - name: Generate SBOM (syft, CycloneDX)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/anchore/syft/releases/download/v1.18.1/syft_1.18.1_linux_amd64.tar.gz" -o /tmp/syft.tgz
+          tar -xzf /tmp/syft.tgz -C /tmp syft
+          /tmp/syft scan dir:release -o cyclonedx-json=zephdesk.sbom.json
+          ls -la zephdesk.sbom.json
+
+      - name: Upload metadata (update.json + sig + sbom)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release upload "${{ inputs.tag }}" zephdesk-update.json zephdesk-update.json.sig zephdesk.sbom.json --clobber -R "$REPO"
+          echo "== final release assets =="
+          gh release view "${{ inputs.tag }}" -R "$REPO" --json assets -q '.assets[].name' | sort
+          N=$(gh release view "${{ inputs.tag }}" -R "$REPO" --json assets -q '.assets | length')
+          echo "asset count: $N"
+          [ "$N" -eq 30 ] || { echo "::error::expected 30 release assets, got $N"; exit 1; }
