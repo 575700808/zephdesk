@@ -330,7 +330,9 @@ jobs:
           echo "285f3e6a051a7c61845cd7e4d2120781b6bdf411239f70a85c65b38a52d38f28  ./Release/sciter.dll" | sha256sum -c -
           curl -LJ -o ./usbmmidd_v2.zip https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip
           echo "629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51  usbmmidd_v2.zip" | sha256sum -c -
-          unzip usbmmidd_v2.zip
+          # git-bash 没有 unzip，用 python zipfile
+          python3 -c "import zipfile; zipfile.ZipFile('usbmmidd_v2.zip').extractall('.')"
+
           # 保留 x64 文件：32 位程序在 64 位系统上要用 64 位 driverinstaller 装驱动
           rm -rf ./usbmmidd_v2/deviceinstaller.exe ./usbmmidd_v2/usbmmidd.bat
           mv ./usbmmidd_v2 ./Release || true
