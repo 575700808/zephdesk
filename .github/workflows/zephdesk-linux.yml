@@ -1162,7 +1162,9 @@ jobs:
         run: |
           set -euo pipefail
           sed -i 's/\["cdylib", "staticlib", "rlib"\]/\["cdylib"\]/g' Cargo.toml
+          # brand patch 改了根包名，必须先同步 Cargo.lock（否则第一句 --locked 就炸）
           export PATH="$HOME/.cargo/bin:$PATH"
+          cargo metadata --format-version 1 > /dev/null || true
           export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER=riscv64-linux-gnu-gcc
           export CC_riscv64gc_unknown_linux_gnu=riscv64-linux-gnu-gcc
           export CXX_riscv64gc_unknown_linux_gnu=riscv64-linux-gnu-g++
@@ -1180,8 +1182,6 @@ jobs:
           riscv64-linux-gnu-gcc -O2 -fPIC -c "$mzsrc/vendor/jsimd_none.c" \
             -I"$mzout/include" -I"$mzsrc/vendor" -o "$PWD/target/jsimd_none.o"
           export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=$PWD/target/jsimd_none.o"
-          # brand patch 把根包名改成 zephdesk，先同步 Cargo.lock
-          cargo metadata --format-version 1 > /dev/null || true
           FEATURES=$(python3 ./build.py $BUILD_ARGS --print-features),linux-pkg-config
           echo "FEATURES=$FEATURES"
           cargo build --locked --lib --release --target "$TARGET" --features "$FEATURES"
