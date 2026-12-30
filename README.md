@@ -1,4 +1,7 @@
 <p align="center">
+  <img src="docs/zephdesk-logo.svg" width="96" alt="ZephDesk logo"/>
+</p>
+<p align="center">
   <h1 align="center">ZephDesk</h1>
   <p align="center">开源自托管远程桌面 —— 基于 RustDesk 1.5.5</p>
 </p>
