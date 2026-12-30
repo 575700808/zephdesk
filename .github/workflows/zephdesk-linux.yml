@@ -373,6 +373,10 @@ jobs:
           [ -n "$ICON" ] && cp -f "$ICON" AppDir/$(basename "$ICON")
           # 从 desktop 文件里解析 Exec 的可执行名（brand patch 后是 zephdesk）
           # 只取应用主 desktop（排除 *-link.desktop），避免 grep 输出带文件名前缀
+          # appimagetool 会校验 AppDir 根下每个 .desktop 的 Categories=（link.desktop 没有，会炸）
+          for d in AppDir/*.desktop; do
+            grep -q '^Categories=' "$d" || printf 'Categories=Network;\n' >> "$d"
+          done
           MAIN_DESKTOP=$(ls AppDir/*.desktop | grep -v -- '-link.desktop' | head -1)
           EXEC_BIN=$(grep -m1 '^Exec=' "$MAIN_DESKTOP" | sed 's/^Exec=//; s/ %.*//')
           echo "AppRun exec: $EXEC_BIN"
