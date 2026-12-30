@@ -19,6 +19,9 @@
 > 没有任何隶属、合作或背书关系**。本项目中出现的 "RustDesk" 仅用于说明来源（描述性引用），
 > "RustDesk" 商标归其权利所有人所有。ZephDesk 是其自身的名称，不代表官方产品。
 
+> ⚠️ **您正在浏览 `preview`（前瞻版）分支** —— 阶段 2 实验性功能先行，**未合入 `main`**，请勿用于生产。
+> 稳定版功能与说明请看 [main 分支](https://github.com/575700808/zephdesk/tree/main)。
+
 ## 这是什么
 
 ZephDesk 是一个**自托管远程桌面**客户端：用你自己的 ID/中继/API 服务器，
@@ -36,6 +39,54 @@ ZephDesk 是一个**自托管远程桌面**客户端：用你自己的 ID/中继
 | 组织 ID `ORG` | com.carriez | **kg.us.zeph** |
 | Windows 产品名 | RustDesk | **ZephDesk** |
 | Windows 公司名 | Purslane Tech Pte. Ltd. | **Zeph** |
+
+## 🧪 前瞻功能：硬件详情上报（阶段 2）
+
+客户端 `sysinfo` 心跳在原有字段（CPU / 内存 / 操作系统 / 主机名 / 用户名）基础上，新增 4 个硬件详情字段：
+
+| 字段 | 内容 | 示例 |
+|---|---|---|
+| `mac` | 已启用网卡的 MAC 地址（多网卡分号分隔） | `Ethernet=AA-BB-CC-DD-EE-FF;Wi-Fi=11-22-33-44-55-66` |
+| `board` | 主板厂商 + 型号 | `Micro-Star International B850 GAMING PLUS WIFI` |
+| `disks` | 硬盘型号 + 容量（多盘分号分隔） | `WD Blue SN580 1TB;WDC WD20EZRX 2TB` |
+| `gpu` | 显卡名称（多卡分号分隔） | `NVIDIA GeForce RTX 5070;AMD Radeon Graphics` |
+
+### 平台支持矩阵
+
+| 平台 | mac | 主板 | 硬盘 | 显卡 | 采集方式 |
+|---|---|---|---|---|---|
+| Windows | ✅ | ✅ 厂商+型号 | ✅ 型号 | ✅ | PowerShell CIM（Win32_*） |
+| Linux | ✅ 网卡名=MAC | ✅ vendor+name | ✅ 型号+容量 | ✅ lspci | /sys + 命令行 |
+| macOS | ⏳ TODO | ⏳ TODO | ⏳ TODO | ⏳ TODO | 计划走 system_profiler |
+| Android | ❌ 系统限制 | ⏳ Build.BOARD | ⚠️ 仅容量 | ✅ GPU renderer | Android 10+ 拿不到真实 MAC |
+
+> 心跳示例（节选）：
+> ```json
+> {
+>   "hostname": "thinkbook-14",
+>   "os": "windows / Windows 11 Pro",
+>   "cpu": "Intel i5-1135G7, 2.42GHz, 8/12 cores",
+>   "memory": "23.79GB",
+>   "mac": "Ethernet=AA-BB-CC-DD-EE-FF;Wi-Fi=11-22-33-44-55-66",
+>   "board": "LENOVO LNVNB161216",
+>   "disks": "WD Blue SN580 1TB;WDC WD20EZRX 2TB",
+>   "gpu": "Intel Iris Xe Graphics;NVIDIA GeForce RTX 3050"
+> }
+> ```
+
+### 路线图
+
+- [x] 客户端采集器（Windows / Linux 全量；macOS / Android 部分受限）
+- [ ] 服务端入库：peers 表加列（mac/board/disks/gpu）+ sysinfo 接口收字段
+- [ ] Console 设备详情抽屉展示
+- [ ] 全平台构建验证（GitHub Actions）
+- [ ] 合并回 `main`，随版本发布
+
+### 分支说明
+
+- 基于 `main`（b2b0b63）拉出，只叠加阶段 2 改动
+- 测试：GitHub Actions 构建本分支，或本地 `cargo build`
+- `main` 分支已上线的阶段 1 内容（设备管理改版、Web Client 直连、组织架构下架等）不在本分支重复说明
 
 ## 对接自建服务器
 
