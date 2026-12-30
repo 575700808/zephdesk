@@ -192,7 +192,8 @@ jobs:
           echo "M2 pub"
           openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -out /tmp/zd-ed25519-pk.pem
           echo "M3 pkraw"
-          PK_RAW=$(openssl pkey -in /tmp/zd-ed25519-pk.pem -pubout -outform DER | tail -c 32 | base64 -w0)
+          # OpenSSL 3.0.2 读 BEGIN PUBLIC KEY 会报 store unsupported，改从私钥直接导出
+          PK_RAW=$(openssl pkey -in /tmp/zd-ed25519-sk.pem -pubout -outform DER | tail -c 32 | base64 -w0)
           KEY_ID="2026-ed25519-zephdesk"
           # --- update.json（官方 schema：windows exe/msi + x86 sciter exe + macos dmg） ---
           python3 - <<PY
