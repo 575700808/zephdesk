@@ -22,7 +22,7 @@ permissions:
 jobs:
   # ---------- 0. bridge 生成（x86_64 上用 flutter 3.22.3）----------
   bridge:
-    if: ${{ !inputs.targets || contains(inputs.targets, 'main') }}
+    if: ${{ !inputs.targets || contains(inputs.targets, 'main') || contains(inputs.targets, 'flatpak') }}
     name: Generate flutter_rust_bridge bindings
     runs-on: ubuntu-22.04
     timeout-minutes: 60
