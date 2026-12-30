@@ -1001,7 +1001,7 @@ pub fn hw_disks() -> String {
     run_ps("(Get-CimInstance Win32_DiskDrive | ForEach-Object { $_.Model.Trim() }) -join \';\'")
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
 pub fn hw_mac() -> String {
     let mut out = Vec::new();
     if let Ok(mut entries) = std::fs::read_dir("/sys/class/net") {
@@ -1018,20 +1018,20 @@ pub fn hw_mac() -> String {
     out.join(";")
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
 pub fn hw_board() -> String {
     let v = std::fs::read_to_string("/sys/class/dmi/id/board_vendor").map(|s| s.trim().to_string()).unwrap_or_default();
     let n = std::fs::read_to_string("/sys/class/dmi/id/board_name").map(|s| s.trim().to_string()).unwrap_or_default();
     format!("{} {}", v, n).trim().to_string()
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
 pub fn hw_gpu() -> String {
     std::process::Command::new("sh").args(["-c", "lspci 2>/dev/null | grep -iE \'vga|3d|display\' | sed \'s/.*: //\' | paste -sd\';\' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
+#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
 pub fn hw_disks() -> String {
     std::process::Command::new("sh").args(["-c", "lsblk -d -n -o MODEL,SIZE 2>/dev/null | sed \'s/\\s\\+/ /g\' | paste -sd\';\' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
