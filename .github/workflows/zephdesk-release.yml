@@ -63,11 +63,13 @@ jobs:
               except Exception: pass
           arts.sort(key=lambda a: a['created_at'], reverse=True)
           pats = [l.strip() for l in open('dl/patterns.txt') if l.strip()]
+          import re
           picked = {}
           for pat in pats:
+              rx = re.compile('^' + re.escape(pat) + r'\d+$')
               for a in arts:
                   if a['expired']: continue
-                  if a['name'].startswith(pat):
+                  if rx.match(a['name']):
                       picked[pat] = a
                       break
           for pat, a in picked.items():
