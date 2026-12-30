@@ -391,6 +391,9 @@ jobs:
           cd /tmp && /tmp/appimagetool --appimage-extract >/dev/null 2>&1 || true
           ARCH=${{ matrix.appimage_arch }} /tmp/squashfs-root/AppRun /tmp/appbuild/AppDir \
             "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-${{ matrix.arch }}.AppImage" 2>&1 | tail -3
+          # appimagetool 失败会被上面的管道吞掉，这里硬校验产物
+          [ -f "$GITHUB_WORKSPACE/out/${SLUG}-${VER}-${{ matrix.arch }}.AppImage" ] \
+            || { echo "::error::no AppImage produced"; exit 1; }
 
       - name: Patch archlinux PKGBUILD
         if: matrix.arch == 'x86_64'
