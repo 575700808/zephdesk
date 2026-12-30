@@ -240,12 +240,18 @@ jobs:
           ZD_ANDROID_KEYSTORE_PASS: ${{ secrets.ZD_ANDROID_KEYSTORE_PASS }}
         run: |
           set -euo pipefail
-          echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
           BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
           apk=$(ls out/zephdesk-*.apk | head -1)
           "${BT}zipalign" -f -p 4 "$apk" "${apk%.apk}-aligned.apk"
-          "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
-          "${BT}apksigner" verify --print-certs "$apk" | head -2
+          # 无 keystore secret（fork/复制仓库场景）时保留未签名 APK，不阻塞编译
+          if [ -z "${ZD_ANDROID_KEYSTORE:-}" ]; then
+            echo "::warning::ZD_ANDROID_KEYSTORE not set - keeping UNSIGNED (aligned) APK"
+            cp -f "${apk%.apk}-aligned.apk" "$apk"
+          else
+            echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
+            "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
+            "${BT}apksigner" verify --print-certs "$apk" | head -2
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -409,12 +415,18 @@ jobs:
           ZD_ANDROID_KEYSTORE_PASS: ${{ secrets.ZD_ANDROID_KEYSTORE_PASS }}
         run: |
           set -euo pipefail
-          echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
           BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
           apk=$(ls out/zephdesk-*.apk | head -1)
           "${BT}zipalign" -f -p 4 "$apk" "${apk%.apk}-aligned.apk"
-          "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
-          "${BT}apksigner" verify --print-certs "$apk" | head -2
+          # 无 keystore secret（fork/复制仓库场景）时保留未签名 APK，不阻塞编译
+          if [ -z "${ZD_ANDROID_KEYSTORE:-}" ]; then
+            echo "::warning::ZD_ANDROID_KEYSTORE not set - keeping UNSIGNED (aligned) APK"
+            cp -f "${apk%.apk}-aligned.apk" "$apk"
+          else
+            echo "$ZD_ANDROID_KEYSTORE" | base64 -d > /tmp/zd-android.keystore
+            "${BT}apksigner" sign --ks /tmp/zd-android.keystore --ks-pass "pass:$ZD_ANDROID_KEYSTORE_PASS" --ks-key-alias zephdesk --out "$apk" "${apk%.apk}-aligned.apk"
+            "${BT}apksigner" verify --print-certs "$apk" | head -2
+          fi
 
       - name: Upload universal APK artifact
         uses: actions/upload-artifact@v4
