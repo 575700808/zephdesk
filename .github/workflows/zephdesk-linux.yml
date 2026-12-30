@@ -1021,6 +1021,12 @@ jobs:
           name: bridge-artifact-flutter-3.44
           path: ./
 
+      - name: Re-apply brand patch after bridge restore
+        run: |
+          # bridge 产物里还是 RustdeskImpl，恢复后重跑 brand patch 对齐（否则 ZephdeskImpl isn't a type）
+          python3 scripts/brand_patch_full.py . "${{ inputs.brand_name || 'ZephDesk' }}"
+          grep -c 'ZephdeskImpl' flutter/lib/generated_bridge.dart || true
+
       - name: Install cross toolchain and riscv64 libraries
         shell: bash
         run: |
