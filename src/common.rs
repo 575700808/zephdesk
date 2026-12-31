@@ -1142,9 +1142,82 @@ pub fn hw_disks() -> String {
     out.join(";")
 }
 
-// macOS / Android / iOS：TODO（macOS 计划走 system_profiler；Android MAC 受系统限制）
-#[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
+// macOS / iOS：TODO（macOS 计划走 system_profiler）
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn hw_nics() -> String { "[]".to_string() }
+
+// Android：无 root 可读 /sys/class/net（接口列表）+ toybox ifconfig（IPv4/掩码）+ /proc/net/route（网关）。
+// MAC 受 Android 10+ 系统限制（一律返回 02:00:...），留空不上报。
+#[cfg(target_os = "android")]
+pub fn hw_nics() -> String {
+    fn hex2ip(h: &str) -> String {
+        // /proc/net/route 的网关是 little-endian 十六进制（0101A8C0 → 192.168.1.1）
+        if h.len() != 8 { return String::new(); }
+        let b = h.as_bytes();
+        let mut parts: Vec<String> = Vec::new();
+        for i in (0..8usize).rev().step_by(2) {
+            let s = std::str::from_utf8(&b[i - 1..i + 1]).unwrap_or("");
+            match u8::from_str_radix(s, 16) { Ok(v) => parts.push(v.to_string()), Err(_) => return String::new() }
+        }
+        parts.join(".")
+    }
+    fn mask_to_prefix(mask: &str) -> String {
+        // 255.255.255.0 → /24
+        let ones: u32 = mask.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).map(|o| o.count_ones()).sum();
+        format!("/{}", ones)
+    }
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
+        let mut dirs: Vec<_> = entries.flatten().collect();
+        dirs.sort_by_key(|e| e.file_name());
+        for e in dirs {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name == "lo" { continue; }
+            let text = match std::process::Command::new("ifconfig").arg(&name).output() {
+                Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+                Err(_) => continue,
+            };
+            if text.is_empty() { continue; }
+            let mut ip = String::new();
+            let mut prefix = String::new();
+            for line in text.lines() {
+                let l = line.trim();
+                if l.starts_with("inet ") || l.starts_with("inet addr:") {
+                    // toybox: "inet 10.1.1.50 netmask 255.255.255.0 ..."；部分工具箱: "inet addr:10.1.1.50"
+                    let toks: Vec<&str> = l.split_whitespace().collect();
+                    if let Some(rest) = l.strip_prefix("inet addr:") {
+                        ip = rest.split_whitespace().next().unwrap_or("").to_string();
+                    } else if toks.len() >= 2 {
+                        ip = toks[1].to_string();
+                    }
+                    if let Some(mi) = toks.iter().position(|t| *t == "netmask") {
+                        if mi + 1 < toks.len() { prefix = mask_to_prefix(toks[mi + 1]); }
+                    }
+                }
+            }
+            if ip.is_empty() { continue; }
+            // 网关：该接口的 default 路由（Destination=00000000）
+            let mut gw = String::new();
+            if let Ok(routes) = std::fs::read_to_string("/proc/net/route") {
+                for line in routes.lines().skip(1) {
+                    let cols: Vec<&str> = line.split_whitespace().collect();
+                    if cols.len() >= 3 && cols[0] == name && cols[1] == "00000000" {
+                        gw = hex2ip(cols[2]);
+                        break;
+                    }
+                }
+            }
+            out.push(serde_json::json!({
+                "name": name,
+                "model": name,
+                "ip": format!("{}{}", ip, prefix),
+                "mac": "",
+                "gateway": gw,
+            }));
+        }
+    }
+    serde_json::Value::Array(out).to_string()
+}
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
 pub fn hw_board() -> String { String::new() }
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
