@@ -887,9 +887,18 @@ impl Client {
             }
         }
         if !exchanged && legacy_secure {
-            secure_tcp(&mut socket, &key)
-                .await
-                .map_err(|e| anyhow!("Failed to secure tcp: {}", e))?;
+            // OSS hbbs (1.1.x) has no key exchange: degrade to plain punch instead of
+            // failing the connection. The session password still authenticates peers,
+            // and end-to-end media encryption is independent of this link layer.
+            if let Err(err) = secure_tcp(&mut socket, &key).await {
+                log::warn!(
+                    "Secure TCP with {} failed (OSS server without key exchange?), degrading to plain punch: {}",
+                    rendezvous_server,
+                    err
+                );
+                socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;
+                my_addr = socket.local_addr();
+            }
         }
         // A token or switch code has always taken this socket straight to the punch without
         // waiting for the UDP NAT test. The WebRTC exchange does not replace that wait, it only
