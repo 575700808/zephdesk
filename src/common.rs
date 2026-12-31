@@ -1046,7 +1046,7 @@ pub fn hw_nics() -> String {
             if mac.is_empty() || mac == "00:00:00:00:00:00" { continue; }
             // IPv4 地址（iproute2 -j JSON 输出）
             let ip = std::process::Command::new("sh")
-                .args(["-c", &format!("ip -4 -j addr show {} 2>/dev/null | tr '{{,}}' '\\n' | grep -o '\"local\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4", name)])
+                .args(["-c", &format!("ip -4 addr show {} 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2", name)])
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default();
@@ -1087,15 +1087,47 @@ pub fn hw_board() -> String {
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_gpu() -> String {
-    std::process::Command::new("sh").args(["-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/.*: //' | paste -sd';' -"]).output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    // 优先 lspci（人类可读名称，依赖 pciutils）；缺失时 /sys/bus/pci class 0x03 兜底（显示 PCI ID）
+    let lspci_out = std::process::Command::new("sh").args(["-c", "command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/.*: //' | paste -sd';' -"]).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    if !lspci_out.is_empty() { return lspci_out; }
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/sys/bus/pci/devices") {
+        for e in entries.flatten() {
+            let cls = std::fs::read_to_string(e.path().join("class")).map(|s| s.trim().to_string()).unwrap_or_default();
+            if !cls.starts_with("0x03") { continue; }
+            let vd = std::fs::read_to_string(e.path().join("vendor")).map(|s| s.trim().trim_start_matches("0x").to_string()).unwrap_or_default();
+            let dv = std::fs::read_to_string(e.path().join("device")).map(|s| s.trim().trim_start_matches("0x").to_string()).unwrap_or_default();
+            if !vd.is_empty() { out.push(format!("PCI {}:{}", vd, dv)); }
+        }
+    }
+    let mut dedup: Vec<String> = Vec::new();
+    for x in out { if !dedup.contains(&x) { dedup.push(x); } }
+    dedup.join(";")
 }
 
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_disks() -> String {
-    // -e 7,1：排除 loop/ram 设备（snap 循环挂载会污染磁盘列表）
-    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o NAME,TYPE,MODEL,SIZE 2>/dev/null | grep ' disk ' | sed 's/^\S* disk //' | sed 's/\\s\\+/ /g' | grep -v '^ *$' | paste -sd';' -"]).output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    // 纯 /sys/block：零外部依赖（NVMe/SATA/SCSI 都有 device/model）；loop/ram/zram/dm-/sr(光驱)/md 排除
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(mut entries) = std::fs::read_dir("/sys/block") {
+        let mut dirs: Vec<_> = entries.flatten().collect();
+        dirs.sort_by_key(|e| e.file_name());
+        for e in dirs {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram")
+                || name.starts_with("dm-") || name.starts_with("sr") || name.starts_with("md") { continue; }
+            if !e.path().join("device").exists() { continue; }
+            let model = std::fs::read_to_string(e.path().join("device/model"))
+                .map(|s| s.trim().split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+            let size_secs: u64 = std::fs::read_to_string(e.path().join("size"))
+                .map(|s| s.trim().parse().unwrap_or(0)).unwrap_or(0);
+            let gb = (size_secs as f64 * 512.0 / (1024.0 * 1024.0 * 1024.0)).round() as u64;
+            let disp = if model.is_empty() { name.clone() } else if gb > 0 { format!("{} {}GB", model, gb) } else { model.clone() };
+            if !disp.is_empty() { out.push(disp); }
+        }
+    }
+    out.join(";")
 }
 
 // macOS / Android / iOS：TODO（macOS 计划走 system_profiler；Android MAC 受系统限制）
