@@ -974,8 +974,12 @@ pub fn hostname() -> String {
 
 #[cfg(windows)]
 fn run_ps(cmd: &str) -> String {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW：后台采集不能在用户桌面弹控制台窗口
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", cmd])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
@@ -1047,6 +1051,14 @@ pub fn hw_gpu() -> String { String::new() }
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
 pub fn hw_disks() -> String { String::new() }
 
+
+// 硬件信息基本不变：进程生命周期内只采集一次（避免每个心跳 tick 重复拉起 PowerShell/子进程）
+static HW_CACHE: std::sync::OnceLock<(String, String, String, String)> = std::sync::OnceLock::new();
+
+fn hw_cached() -> (String, String, String, String) {
+    *HW_CACHE.get_or_init(|| (hw_mac(), hw_board(), hw_disks(), hw_gpu())).clone()
+}
+
 pub fn get_sysinfo() -> serde_json::Value {
     use hbb_common::sysinfo::System;
     let mut system = System::new();
@@ -1091,10 +1103,11 @@ pub fn get_sysinfo() -> serde_json::Value {
         }
     }
     // 阶段2 前瞻：硬件详情字段（服务端 peers 表同步加列后入库）
-    out["mac"] = json!(hw_mac());
-    out["board"] = json!(hw_board());
-    out["disks"] = json!(hw_disks());
-    out["gpu"] = json!(hw_gpu());
+    let (hw_mac_v, hw_board_v, hw_disks_v, hw_gpu_v) = hw_cached();
+    out["mac"] = json!(hw_mac_v);
+    out["board"] = json!(hw_board_v);
+    out["disks"] = json!(hw_disks_v);
+    out["gpu"] = json!(hw_gpu_v);
     out
 }
 
