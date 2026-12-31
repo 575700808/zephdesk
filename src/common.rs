@@ -969,8 +969,8 @@ pub fn hostname() -> String {
 
 #[inline]
 
-// ---------- 阶段2 前瞻：硬件详情采集（feat/hardware-report 分支） ----------
-// 尽力而为：失败/不可用返回空串；Android 的 MAC 受系统限制（10+ 拿不到真实地址）
+// ---------- 阶段2 前瞻：硬件详情采集（preview 分支） ----------
+// 尽力而为：失败/不可用返回空串/空数组；Windows 后台子进程必须 CREATE_NO_WINDOW
 
 #[cfg(windows)]
 fn run_ps(cmd: &str) -> String {
@@ -985,65 +985,122 @@ fn run_ps(cmd: &str) -> String {
         .unwrap_or_default()
 }
 
+// 网卡列表：JSON 数组 [{name, model, ip, mac}]
+// 过滤主机侧虚拟交换机（vEthernet/Hyper-V/容器网桥/TAP 等），
+// 保留虚拟机自身的业务网卡（vmxnet3/e1000/ens33 等——虚拟机里这就是真实网卡）
 #[cfg(windows)]
-pub fn hw_mac() -> String {
-    run_ps("(Get-CimInstance Win32_NetworkAdapter -Filter \'NetEnabled=true\').MACAddress -join \';\'")
+pub fn hw_nics() -> String {
+    let ps = r#"try{
+  $a = Get-CimInstance Win32_NetworkAdapter -Filter "NetEnabled=true" | Where-Object { $_.Name -notmatch "vEthernet|Hyper-V|Loopback|TAP|WAN Miniport|Kernel Debug|VirtualBox Host-Only" }
+  $out = @()
+  foreach ($x in $a) {
+    $ip = ""
+    try { $ip = ((Get-NetIPAddress -InterfaceIndex $x.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress) -join "," } catch {}
+    $out += [PSCustomObject]@{ name = [string]$x.NetConnectionID; model = [string]$x.Name; ip = [string]$ip; mac = [string]$x.MACAddress }
+  }
+  ConvertTo-Json -Compress -InputObject ([object[]]$out)
+} catch { "[]" }"#;
+    run_ps(ps)
 }
 
 #[cfg(windows)]
 pub fn hw_board() -> String {
-    run_ps("$b=Get-CimInstance Win32_BaseBoard; ($b.Manufacturer, $b.Product) -join \' \'")
+    run_ps("$b=Get-CimInstance Win32_BaseBoard; ($b.Manufacturer, $b.Product) -join ' '")
 }
 
 #[cfg(windows)]
 pub fn hw_gpu() -> String {
-    run_ps("(Get-CimInstance Win32_VideoController).Name -join \';\'")
+    run_ps("(Get-CimInstance Win32_VideoController).Name -join ';'")
 }
 
 #[cfg(windows)]
 pub fn hw_disks() -> String {
-    run_ps("(Get-CimInstance Win32_DiskDrive | ForEach-Object { $_.Model.Trim() }) -join \';\'")
+    run_ps("(Get-CimInstance Win32_DiskDrive | ForEach-Object { $_.Model.Trim() }) -join ';'")
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
-pub fn hw_mac() -> String {
-    let mut out = Vec::new();
+// 主机侧虚拟网卡黑名单（Linux）：lo、docker/容器网桥、tunnel 等；VM 自身网卡（ens33/vmxnet3/e1000）保留
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+fn nic_skipped(name: &str) -> bool {
+    name == "lo"
+        || name.starts_with("docker")
+        || name.starts_with("br-")
+        || name.starts_with("veth")
+        || name.starts_with("virbr")
+        || name.starts_with("tun")
+        || name.starts_with("wg")
+        || name.starts_with("calico")
+        || name.starts_with("flannel")
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+pub fn hw_nics() -> String {
+    let mut out: Vec<serde_json::Value> = Vec::new();
     if let Ok(mut entries) = std::fs::read_dir("/sys/class/net") {
         let mut dirs: Vec<_> = entries.flatten().collect();
         dirs.sort_by_key(|e| e.file_name());
         for e in dirs {
             let name = e.file_name().to_string_lossy().to_string();
-            if name == "lo" { continue; }
-            if let Ok(mac) = std::fs::read_to_string(format!("/sys/class/net/{}/address", name)) {
-                out.push(format!("{}={}", name, mac.trim()));
+            if nic_skipped(&name) { continue; }
+            let mac = std::fs::read_to_string(format!("/sys/class/net/{}/address", name))
+                .map(|s| s.trim().to_string()).unwrap_or_default();
+            if mac.is_empty() || mac == "00:00:00:00:00:00" { continue; }
+            // IPv4 地址（iproute2 -j JSON 输出）
+            let ip = std::process::Command::new("sh")
+                .args(["-c", &format!("ip -4 -j addr show {} 2>/dev/null | tr '{{,}}' '\\n' | grep -o '\"local\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4", name)])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            // 型号：PCI 网卡经 uevent 的 PCI_SLOT_NAME 查 lspci；其余用驱动名兜底
+            let mut model = String::new();
+            if let Ok(ue) = std::fs::read_to_string(format!("/sys/class/net/{}/device/uevent", name)) {
+                for line in ue.lines() {
+                    if let Some(slot) = line.strip_prefix("PCI_SLOT_NAME=") {
+                        model = std::process::Command::new("sh")
+                            .args(["-c", &format!("lspci -s {} 2>/dev/null | cut -d' ' -f2-", slot)])
+                            .output()
+                            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                            .unwrap_or_default();
+                    }
+                }
             }
+            if model.is_empty() {
+                if let Ok(ue) = std::fs::read_to_string(format!("/sys/class/net/{}/device/uevent", name)) {
+                    for line in ue.lines() {
+                        if let Some(d) = line.strip_prefix("DRIVER=") {
+                            model = d.to_string();
+                        }
+                    }
+                }
+            }
+            out.push(serde_json::json!({"name": name, "model": model, "ip": ip, "mac": mac}));
         }
     }
-    out.join(";")
+    serde_json::Value::Array(out).to_string()
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_board() -> String {
     let v = std::fs::read_to_string("/sys/class/dmi/id/board_vendor").map(|s| s.trim().to_string()).unwrap_or_default();
     let n = std::fs::read_to_string("/sys/class/dmi/id/board_name").map(|s| s.trim().to_string()).unwrap_or_default();
     format!("{} {}", v, n).trim().to_string()
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_gpu() -> String {
-    std::process::Command::new("sh").args(["-c", "lspci 2>/dev/null | grep -iE \'vga|3d|display\' | sed \'s/.*: //\' | paste -sd\';\' -"]).output()
+    std::process::Command::new("sh").args(["-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/.*: //' | paste -sd';' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-#[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_disks() -> String {
-    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o MODEL,SIZE 2>/dev/null | sed \'s/\\s\\+/ /g\' | grep -v \'^ *$\' | paste -sd\';\' -"]).output()
+    // -e 7,1：排除 loop/ram 设备（snap 循环挂载会污染磁盘列表）
+    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o MODEL,SIZE 2>/dev/null | sed 's/\\s\\+/ /g' | grep -v '^ *$' | paste -sd';' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-// macOS / Android / iOS：TODO（macOS 走 system_profiler 较慢；Android MAC 受系统限制）
+// macOS / Android / iOS：TODO（macOS 计划走 system_profiler；Android MAC 受系统限制）
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
-pub fn hw_mac() -> String { String::new() }
+pub fn hw_nics() -> String { "[]".to_string() }
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
 pub fn hw_board() -> String { String::new() }
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
@@ -1051,12 +1108,18 @@ pub fn hw_gpu() -> String { String::new() }
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
 pub fn hw_disks() -> String { String::new() }
 
+// 硬件信息基本不变：进程生命周期内只采集一次（避免每个心跳 tick 重复拉起子进程）
+static HW_CACHE: std::sync::OnceLock<(String, String, String, String, String)> = std::sync::OnceLock::new();
 
-// 硬件信息基本不变：进程生命周期内只采集一次（避免每个心跳 tick 重复拉起 PowerShell/子进程）
-static HW_CACHE: std::sync::OnceLock<(String, String, String, String)> = std::sync::OnceLock::new();
-
-fn hw_cached() -> (String, String, String, String) {
-    *HW_CACHE.get_or_init(|| (hw_mac(), hw_board(), hw_disks(), hw_gpu())).clone()
+fn hw_cached() -> (String, String, String, String, String) {
+    *HW_CACHE.get_or_init(|| {
+        let nics = hw_nics();
+        // 主 MAC = 第一块网卡的地址（不带接口名前缀）
+        let mac = serde_json::from_str::<serde_json::Value>(&nics).ok()
+            .and_then(|v| v.get(0).and_then(|n| n.get("mac")).and_then(|m| m.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        (mac, hw_board(), hw_disks(), hw_gpu(), nics)
+    }).clone()
 }
 
 pub fn get_sysinfo() -> serde_json::Value {
@@ -1102,12 +1165,13 @@ pub fn get_sysinfo() -> serde_json::Value {
             out["username"] = json!(username);
         }
     }
-    // 阶段2 前瞻：硬件详情字段（服务端 peers 表同步加列后入库）
-    let (hw_mac_v, hw_board_v, hw_disks_v, hw_gpu_v) = hw_cached();
+    // 阶段2 前瞻：硬件详情字段（mac=主网卡地址；nics=网卡列表 JSON）
+    let (hw_mac_v, hw_board_v, hw_disks_v, hw_gpu_v, hw_nics_v) = hw_cached();
     out["mac"] = json!(hw_mac_v);
     out["board"] = json!(hw_board_v);
     out["disks"] = json!(hw_disks_v);
     out["gpu"] = json!(hw_gpu_v);
+    out["nics"] = serde_json::from_str::<serde_json::Value>(&hw_nics_v).unwrap_or(json!([]));
     out
 }
 
