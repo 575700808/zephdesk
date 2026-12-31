@@ -997,8 +997,10 @@ pub fn hw_nics() -> String {
   $out = @()
   foreach ($x in $a) {
     $ip = ""
-    try { $ip = ((Get-NetIPAddress -InterfaceIndex $x.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress) -join "," } catch {}
-    $out += [PSCustomObject]@{ name = [string]$x.NetConnectionID; model = [string]$x.Name; ip = [string]$ip; mac = [string]$x.MACAddress }
+    try { $ip = ((Get-NetIPAddress -InterfaceIndex $x.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue) | ForEach-Object { "$($_.IPAddress)/$($_.PrefixLength)" }) -join "," } catch {}
+    $gw = ""
+    try { $gw = [string]((Get-NetRoute -InterfaceIndex $x.InterfaceIndex -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue).NextHop | Where-Object { $_ } | Select-Object -First 1) } catch {}
+    $out += [PSCustomObject]@{ name = [string]$x.NetConnectionID; model = [string]$x.Name; ip = [string]$ip; mac = [string]$x.MACAddress; gateway = [string]$gw }
   }
   ConvertTo-Json -Compress -InputObject ([object[]]$out)
 } catch { "[]" }"#;
@@ -1047,8 +1049,15 @@ pub fn hw_nics() -> String {
                 .map(|s| s.trim().to_string()).unwrap_or_default();
             if mac.is_empty() || mac == "00:00:00:00:00:00" { continue; }
             // IPv4 地址（iproute2 -j JSON 输出）
+            // IP 带 CIDR 掩码（inet 10.1.1.160/24 → 掩码可能是 /23~/26，保留原样）
             let ip = std::process::Command::new("sh")
-                .args(["-c", &format!("ip -4 addr show {} 2>/dev/null | grep -o 'inet [0-9.]*' | head -1 | cut -d' ' -f2", name)])
+                .args(["-c", &format!("ip -4 addr show {} 2>/dev/null | grep -o 'inet [0-9./]*' | head -1 | cut -d' ' -f2", name)])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            // 该网卡的默认网关（ip route show default dev <name> 的 via）
+            let gateway = std::process::Command::new("sh")
+                .args(["-c", &format!("ip route show default dev {} 2>/dev/null | head -1 | awk '{{print $3}}'", name)])
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .unwrap_or_default();
@@ -1074,7 +1083,7 @@ pub fn hw_nics() -> String {
                     }
                 }
             }
-            out.push(serde_json::json!({"name": name, "model": model, "ip": ip, "mac": mac}));
+            out.push(serde_json::json!({"name": name, "model": model, "ip": ip, "mac": mac, "gateway": gateway}));
         }
     }
     serde_json::Value::Array(out).to_string()
