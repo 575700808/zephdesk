@@ -1094,7 +1094,7 @@ pub fn hw_gpu() -> String {
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
 pub fn hw_disks() -> String {
     // -e 7,1：排除 loop/ram 设备（snap 循环挂载会污染磁盘列表）
-    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o MODEL,SIZE 2>/dev/null | sed 's/\\s\\+/ /g' | grep -v '^ *$' | paste -sd';' -"]).output()
+    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o NAME,TYPE,MODEL,SIZE 2>/dev/null | grep ' disk ' | sed 's/^\S* disk //' | sed 's/\\s\\+/ /g' | grep -v '^ *$' | paste -sd';' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
