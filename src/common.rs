@@ -977,8 +977,10 @@ fn run_ps(cmd: &str) -> String {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW：后台采集不能在用户桌面弹控制台窗口
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // 中文系统的 PowerShell 管道输出默认 ANSI/GBK（本地化名称如「以太网」会变乱码），强制会话输出 UTF-8
+    let utf8_cmd = format!("try{{[Console]::OutputEncoding=[System.Text.Encoding]::UTF8}}catch{{}};{}", cmd);
     std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", cmd])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &utf8_cmd])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -1116,7 +1118,8 @@ pub fn hw_disks() -> String {
         for e in dirs {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram")
-                || name.starts_with("dm-") || name.starts_with("sr") || name.starts_with("md") { continue; }
+                || name.starts_with("dm-") || name.starts_with("sr") || name.starts_with("md")
+                || name.starts_with("fd") { continue; }
             if !e.path().join("device").exists() { continue; }
             let model = std::fs::read_to_string(e.path().join("device/model"))
                 .map(|s| s.trim().split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
