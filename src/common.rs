@@ -1037,7 +1037,7 @@ pub fn hw_gpu() -> String {
 
 #[cfg(all(unix, not(target_os = "android"), not(target_os = "ios"), not(target_os = "macos")))]
 pub fn hw_disks() -> String {
-    std::process::Command::new("sh").args(["-c", "lsblk -d -n -o MODEL,SIZE 2>/dev/null | sed \'s/\\s\\+/ /g\' | paste -sd\';\' -"]).output()
+    std::process::Command::new("sh").args(["-c", "lsblk -d -n -e 7,1 -o MODEL,SIZE 2>/dev/null | sed \'s/\\s\\+/ /g\' | grep -v \'^ *$\' | paste -sd\';\' -"]).output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
