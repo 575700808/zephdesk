@@ -1144,7 +1144,7 @@ pub fn hw_disks() -> String { String::new() }
 static HW_CACHE: std::sync::OnceLock<(String, String, String, String, String)> = std::sync::OnceLock::new();
 
 fn hw_cached() -> (String, String, String, String, String) {
-    *HW_CACHE.get_or_init(|| {
+    HW_CACHE.get_or_init(|| {
         let nics = hw_nics();
         // 主 MAC = 第一块网卡的地址（不带接口名前缀）
         let mac = serde_json::from_str::<serde_json::Value>(&nics).ok()
