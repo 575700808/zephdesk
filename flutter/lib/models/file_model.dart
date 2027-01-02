@@ -689,7 +689,7 @@ class FileController {
       if (auditUrl.isNotEmpty && transferJobs.isNotEmpty) {
         final first = transferJobs.first.$1;
         final isSend = isLocal; // 当前侧是本地 → 发送（本地→远端）
-        final myId = bind.mainGetMyIdSync();
+        final myId = await bind.mainGetMyId();
         final payload = <String, dynamic>{
           'action': 'ctrl',
           'id': myId,
@@ -703,7 +703,7 @@ class FileController {
           'remote_path': isSend ? PathUtil.join(toPath, first.name, isWindows) : first.path,
           'is_file': transferJobs.length == 1 && first.isFile,
         };
-        http_service.postJson(Uri.parse(auditUrl), payload);
+        http_service.post(Uri.parse(auditUrl), headers: getHttpHeaders()..['Content-Type'] = 'application/json', body: jsonEncode(payload));
       }
     } catch (_) {} // 审计补报失败不影响传输
 
