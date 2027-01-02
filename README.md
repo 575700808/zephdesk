@@ -128,3 +128,12 @@ python build.py --flutter --hwcodec
 
 本项目沿用上游 **AGPL-3.0** 许可证（见 [LICENSE](LICENSE)）。
 基于 RustDesk（Copyright © 2026 Purslane Tech Pte. Ltd.）。
+
+
+## 近期增强（2027-01）
+
+- 硬件上报：网卡（型号/IP/掩码/网关/MAC）、CPU/内存/主板/硬盘/显卡，过滤虚拟网卡
+- 审计补报：连接关闭带 conn_id/peer_id/close_time（服务端时长统计），文件传输两端路径（主控侧 local/remote path）
+- 登录上报规范化：client_type 统一 app，平台按设备注册信息识别
+- 平台图标资产补齐（win/linux/mac/android SVG）
+- 全平台构建：Windows x64/arm64、Linux x86/armv7/riscv64、macOS、Android APK（GitHub Actions 30 assets）
