@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
+import 'package:flutter_hbb/utils/http_service.dart' as http_service;
 import 'package:flutter_hbb/utils/download_paths.dart';
 import 'package:flutter_hbb/utils/event_loop.dart';
 import 'package:get/get.dart';
@@ -680,6 +681,31 @@ class FileController {
       debugPrint(
           "path: ${from.path}, toPath: $toPath, to: ${PathUtil.join(toPath, from.name, isWindows)}");
     }
+
+    // 文件传输两端路径审计补报（主控侧）：发送=本地→远端；接收=远端→本地
+    try {
+      final auditUrl = bind.sessionGetAuditServerSync(
+          sessionId: sessionId, typ: 'file');
+      if (auditUrl.isNotEmpty && transferJobs.isNotEmpty) {
+        final first = transferJobs.first.$1;
+        final isSend = isLocal; // 当前侧是本地 → 发送（本地→远端）
+        final myId = bind.mainGetMyIdSync();
+        final payload = <String, dynamic>{
+          'action': 'ctrl',
+          'id': myId,
+          'peer_id': sessionId,
+          'num': transferJobs.length,
+          'files': [
+            for (final (from, _) in transferJobs)
+              [from.name, from.isFile ? (from.size as int? ?? 0) : 0]
+          ],
+          'local_path': isSend ? first.path : PathUtil.join(toPath, first.name, isWindows),
+          'remote_path': isSend ? PathUtil.join(toPath, first.name, isWindows) : first.path,
+          'is_file': transferJobs.length == 1 && first.isFile,
+        };
+        http_service.postJson(Uri.parse(auditUrl), payload);
+      }
+    } catch (_) {} // 审计补报失败不影响传输
 
     if (isWeb ||
         (!isLocal &&
