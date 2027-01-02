@@ -1325,6 +1325,9 @@ impl Connection<'_> {
 
         conn.post_conn_audit(json!({
             "action": "close",
+            "conn_id": conn.inner.id(),
+            "peer_id": conn.lr.my_id.clone(),
+            "close_time": hbb_common::chrono::Utc::now().timestamp(),
         }));
         if let Some(s) = conn.server.upgrade() {
             let mut s = s.write().unwrap();
